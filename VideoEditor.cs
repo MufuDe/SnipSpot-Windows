@@ -371,7 +371,8 @@ sealed class VideoSource : IDisposable
 static class VideoExporter
 {
     public static void ExportMp4(string src, string dest, double startSec, double endSec, double speed, int fps,
-                                 Action<double> progress, Func<bool> cancelled, List<VideoTextLayer> textLayers = null)
+                                 Action<double> progress, Func<bool> cancelled, List<VideoTextLayer> textLayers = null,
+                                 List<VideoZoomLayer> zoomLayers = null)
     {
         using var reader = new VideoSource(src, videoOnly: speed != 1.0);
         long srcStart = (long)(startSec * 10_000_000);
@@ -393,9 +394,7 @@ static class VideoExporter
             // 文字图层按「原片时间」判可见区间，所以这里传的是源帧时间戳
             void Emit(byte[] frame, long srcTs, long idx)
             {
-                var f = (textLayers != null && textLayers.Count > 0)
-                    ? VideoTextRenderer.Overlay(frame, reader.Width, reader.Height, textLayers, srcTs / 10_000_000.0)
-                    : frame;
+                var f = VideoFx.Apply(frame, reader.Width, reader.Height, textLayers, zoomLayers, srcTs / 10_000_000.0);
                 writer.WriteFrame(f, idx * frameDur, frameDur);
             }
 
@@ -462,7 +461,8 @@ static class VideoExporter
     }
 
     public static void ExportGif(string src, string dest, double startSec, double endSec, double speed,
-                                 int gifFps, Action<double> progress, Func<bool> cancelled, List<VideoTextLayer> textLayers = null)
+                                 int gifFps, Action<double> progress, Func<bool> cancelled, List<VideoTextLayer> textLayers = null,
+                                 List<VideoZoomLayer> zoomLayers = null)
     {
         using var reader = new VideoSource(src, videoOnly: true);
         long srcStart = (long)(startSec * 10_000_000);
@@ -486,9 +486,7 @@ static class VideoExporter
 
         byte[] Compose(byte[] frame, long srcTs)
         {
-            var f = (textLayers != null && textLayers.Count > 0)
-                ? VideoTextRenderer.Overlay(frame, reader.Width, reader.Height, textLayers, srcTs / 10_000_000.0)
-                : frame;
+            var f = VideoFx.Apply(frame, reader.Width, reader.Height, textLayers, zoomLayers, srcTs / 10_000_000.0);
             return ScaleToRgb(f, reader.Width, reader.Height, scaleW, scaleH);
         }
         while (idx < total && frames.Count < total)
