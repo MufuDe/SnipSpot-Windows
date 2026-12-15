@@ -290,17 +290,10 @@ class TrayContext : ApplicationContext
 
     void BeginCapture()
     {
-        var forms = new List<CaptureForm>();
-        foreach (var sc in Screen.AllScreens)
-        {
-            var f = new CaptureForm(sc);
-            f.Show();
-            forms.Add(f);
-        }
-        var cursor = Cursor.Position;
-        var target = forms.FirstOrDefault(f => f.Bounds.Contains(cursor)) ?? forms.FirstOrDefault();
-        target?.Activate();
-        target?.Focus();
+        var f = new CaptureForm();
+        f.Show();
+        f.Activate();
+        f.Focus();
     }
 
     void CaptureLastRegion()

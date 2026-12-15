@@ -14,7 +14,7 @@ class CaptureForm : Form
     /// <summary>「捕获上次区域」用：预先框好这块（屏幕绝对坐标），跳过框选</summary>
     public static Rectangle PresetAbsolute = Rectangle.Empty;
 
-    readonly Screen screen;
+    readonly Rectangle virtualRect;   // 整个虚拟桌面（物理像素）
     readonly Bitmap shot;
 
     bool selecting = true;
@@ -69,16 +69,26 @@ class CaptureForm : Form
     bool movingAnn;
     Point annFrom;
 
-    public CaptureForm(Screen sc)
+    public CaptureForm()
     {
-        screen = sc;
-        shot = new Bitmap(sc.Bounds.Width, sc.Bounds.Height);
+        // 一个窗口盖住所有屏幕，坐标始终在同一个物理像素空间里，混合缩放也不会错位
+        virtualRect = Native.VirtualScreen;
+        shot = new Bitmap(Math.Max(1, virtualRect.Width), Math.Max(1, virtualRect.Height));
         using (var g = Graphics.FromImage(shot))
-            g.CopyFromScreen(sc.Bounds.Location, Point.Empty, sc.Bounds.Size);
+        {
+            // 逐屏拷贝：混合 DPI 时比一次性拷整个虚拟桌面稳
+            foreach (var sc in Screen.AllScreens)
+            {
+                var dest = new Point(sc.Bounds.X - virtualRect.X, sc.Bounds.Y - virtualRect.Y);
+                try { g.CopyFromScreen(sc.Bounds.Location, dest, sc.Bounds.Size, CopyPixelOperation.SourceCopy); }
+                catch (Exception) { }
+            }
+        }
 
+        AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
-        Bounds = sc.Bounds;
+        Bounds = virtualRect;
         TopMost = true;
         ShowInTaskbar = false;
         DoubleBuffered = true;
@@ -88,7 +98,7 @@ class CaptureForm : Form
 
         if (!PresetAbsolute.IsEmpty)
         {
-            var local = new Rectangle(PresetAbsolute.X - sc.Bounds.X, PresetAbsolute.Y - sc.Bounds.Y,
+            var local = new Rectangle(PresetAbsolute.X - virtualRect.X, PresetAbsolute.Y - virtualRect.Y,
                                       PresetAbsolute.Width, PresetAbsolute.Height);
             local.Intersect(ClientRectangle);
             if (local.Width > 20 && local.Height > 20)
@@ -111,6 +121,14 @@ class CaptureForm : Form
             Focus();
             Invalidate();
         }
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        // 跨屏拖动时系统会想改窗口大小，这里按物理像素恢复，保证 1:1
+        Bounds = virtualRect;
+        Invalidate();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -937,18 +955,21 @@ class CaptureForm : Form
         Rectangle r;
         if (hoverMode == HoverMode.Display)
         {
-            r = ClientRectangle;
+            var sc = Screen.FromPoint(new Point(virtualRect.Left + p.X, virtualRect.Top + p.Y));
+            r = new Rectangle(sc.Bounds.X - virtualRect.X, sc.Bounds.Y - virtualRect.Y,
+                              sc.Bounds.Width, sc.Bounds.Height);
+            r.Intersect(ClientRectangle);
         }
         else
         {
-            var abs = new Point(screen.Bounds.Left + p.X, screen.Bounds.Top + p.Y);
+            var abs = new Point(virtualRect.Left + p.X, virtualRect.Top + p.Y);
             var win = Native.WindowRectAt(abs);
             if (win.IsEmpty)
             {
                 if (!hoverRect.IsEmpty) { hoverRect = Rectangle.Empty; Invalidate(); }
                 return;
             }
-            r = new Rectangle(win.X - screen.Bounds.Left, win.Y - screen.Bounds.Top, win.Width, win.Height);
+            r = new Rectangle(win.X - virtualRect.Left, win.Y - virtualRect.Top, win.Width, win.Height);
             r.Intersect(ClientRectangle);
         }
 
@@ -975,17 +996,10 @@ class CaptureForm : Form
     /// <summary>一次拉起所有屏幕的覆盖层（托盘和 OCR 共用）</summary>
     public static void BeginOnAllScreens()
     {
-        var forms = new List<CaptureForm>();
-        foreach (var sc in Screen.AllScreens)
-        {
-            var f = new CaptureForm(sc);
-            f.Show();
-            forms.Add(f);
-        }
-        var cursor = Cursor.Position;
-        var target = forms.FirstOrDefault(f => f.Bounds.Contains(cursor)) ?? forms.FirstOrDefault();
-        target?.Activate();
-        target?.Focus();
+        var f = new CaptureForm();
+        f.Show();
+        f.Activate();
+        f.Focus();
     }
 
     void NavigateToEditing()
@@ -1008,7 +1022,7 @@ class CaptureForm : Form
     public bool modeEditing;
 
     /// <summary>当前选区换算成屏幕绝对坐标</summary>
-    Rectangle ScreenRegion => new Rectangle(screen.Bounds.Left + sel.Left, screen.Bounds.Top + sel.Top,
+    Rectangle ScreenRegion => new Rectangle(virtualRect.Left + sel.Left, virtualRect.Top + sel.Top,
                                             sel.Width, sel.Height);
 
     void SaveLastRegion()
@@ -1258,7 +1272,7 @@ class CaptureForm : Form
         var bmp = BuildBitmap();
         var path = Config.SaveToHistory(bmp);
         SaveLastRegion();
-        var pos = new Point(screen.Bounds.Left + sel.Left, screen.Bounds.Top + sel.Top);
+        var pos = new Point(virtualRect.Left + sel.Left, virtualRect.Top + sel.Top);
         Config.RecordRecent(path, pos.X, pos.Y, 1f);
         PinForm.Create(bmp, pos);
         CloseAll();
