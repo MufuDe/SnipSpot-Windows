@@ -83,6 +83,8 @@ class RecordingSession
     long pauseOffset;                 // 暂停累计的 ticks，写帧时间要减掉
     public bool Paused => paused;
     public Bitmap Thumbnail;          // 第一帧缩略图，结束窗用来做预览
+    public bool HasAudio { get; private set; }
+    AudioCapture mic;
     public TimeSpan Duration { get; private set; }
     public long FileBytes { get; private set; }
     public event Action<TimeSpan> TimeChanged;
@@ -132,7 +134,21 @@ class RecordingSession
         try
         {
             Thread.Sleep(200);   // 等选框 overlay 彻底消失，别把它录进去
-            writer = new Mp4Writer(path, width, height, this.fps);
+
+            if (Config.RecordMic)
+            {
+                mic = new AudioCapture(() => paused || stopping);
+                if (!mic.Start())
+                {
+                    var err = mic.Error;
+                    mic.Dispose();
+                    mic = null;
+                    try { RecordingForm.Recorder_Toast?.Invoke("麦克风打不开（" + err + "），这条先录成静音视频"); }
+                    catch (Exception) { }
+                }
+            }
+            HasAudio = mic != null;
+            writer = new Mp4Writer(path, width, height, this.fps, mic != null);
 
             using var bmp = new Bitmap(width, height, PixelFormat.Format32bppRgb);
             using var g = Graphics.FromImage(bmp);
@@ -167,6 +183,12 @@ class RecordingSession
                     continue;
                 }
 
+                // 顺带把攒下的麦克风数据写进音轨
+                if (mic != null)
+                {
+                    while (mic.Queue.TryDequeue(out var pcm)) writer.WriteAudio(pcm);
+                }
+
                 FlipIntoFrame(bmp, frame);
                 if (Thumbnail == null) Thumbnail = new Bitmap(bmp);
                 long now = sw.Elapsed.Ticks - pauseOffset;
@@ -181,6 +203,11 @@ class RecordingSession
                     var t = Duration;
                     try { TimeChanged?.Invoke(t); } catch (Exception) { }
                 }
+            }
+
+            if (mic != null)
+            {
+                while (mic.Queue.TryDequeue(out var pcm)) writer.WriteAudio(pcm);
             }
 
             if (lastTime == 0)
@@ -201,6 +228,7 @@ class RecordingSession
         }
         finally
         {
+            try { mic?.Dispose(); } catch (Exception) { }
             try { writer?.Dispose(); } catch (Exception) { }
         }
     }
@@ -239,7 +267,11 @@ sealed class Mp4Writer : IDisposable
     int width, height;
     long bufferSize;
 
-    public Mp4Writer(string path, int w, int h, int fps)
+    int audioStream = -1;
+    long audioBytes;
+    public bool AudioEnabled => audioStream >= 0;
+
+    public Mp4Writer(string path, int w, int h, int fps, bool withAudio = false)
     {
         width = w & ~1;
         height = h & ~1;
@@ -283,8 +315,77 @@ sealed class Mp4Writer : IDisposable
         MARSHAL_ReleaseComObject(outType);
         MARSHAL_ReleaseComObject(inType);
 
+        if (withAudio)
+        {
+            try { AddAudioStream(); }
+            catch (Exception)
+            {
+                // 音轨接不上就把视频录好，别整条废掉
+                audioStream = -1;
+            }
+        }
+
         bufferSize = (long)width * height * 4;
         writer.BeginWriting();
+    }
+
+    void AddAudioStream()
+    {
+        ulong rate = ((ulong)AudioCapture.SampleRate << 32) | 1;
+
+        MFCreateMediaType(out var outType);
+        outType.SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+        outType.SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
+        outType.SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+        outType.SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, AudioCapture.SampleRate);
+        outType.SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, AudioCapture.Channels);
+        outType.SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000);   // 128kbps
+        outType.SetUINT32(MF_MT_AAC_PAYLOAD_TYPE, 0);                  // raw AAC
+        writer.AddStream(outType, out var index);
+
+        MFCreateMediaType(out var inType);
+        inType.SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+        inType.SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+        inType.SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+        inType.SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, AudioCapture.SampleRate);
+        inType.SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, AudioCapture.Channels);
+        inType.SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, AudioCapture.FrameBytes);
+        inType.SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, AudioCapture.SampleRate * AudioCapture.FrameBytes);
+        inType.SetUINT64(MF_MT_FRAME_RATE, rate);
+        writer.SetInputMediaType(index, inType, IntPtr.Zero);
+
+        MARSHAL_ReleaseComObject(outType);
+        MARSHAL_ReleaseComObject(inType);
+        audioStream = (int)index;
+    }
+
+    /// <summary>写一段 PCM：时间戳按累计采样数算，暂停/丢块都不会错位</summary>
+    public void WriteAudio(byte[] pcm)
+    {
+        if (writer == null || audioStream < 0 || pcm.Length < 2) return;
+        long bytesPerSecond = (long)AudioCapture.SampleRate * AudioCapture.FrameBytes;
+        long time = audioBytes * 10_000_000L / bytesPerSecond;
+        long duration = pcm.Length * 10_000_000L / bytesPerSecond;
+        audioBytes += pcm.Length;
+
+        MFCreateMemoryBuffer((uint)pcm.Length, out var buffer);
+        MFCreateSample(out var sample);
+        try
+        {
+            buffer.Lock(out var ptr, out _, out _);
+            try { Marshal.Copy(pcm, 0, ptr, pcm.Length); }
+            finally { buffer.Unlock(); }
+            buffer.SetCurrentLength((uint)pcm.Length);
+            sample.AddBuffer(buffer);
+            sample.SetSampleTime(time);
+            sample.SetSampleDuration(Math.Max(1, duration));
+            writer.WriteSample((uint)audioStream, sample);
+        }
+        finally
+        {
+            MARSHAL_ReleaseComObject(sample);
+            MARSHAL_ReleaseComObject(buffer);
+        }
     }
 
     public void WriteFrame(byte[] frame, long time, long duration)
@@ -376,6 +477,16 @@ sealed class Mp4Writer : IDisposable
     static readonly Guid MFMediaType_Video = new Guid(0x73646976, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
     static readonly Guid MFVideoFormat_H264 = new Guid(0x34363248, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
     static readonly Guid MFVideoFormat_RGB32 = new Guid(0x00000016, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+
+    static readonly Guid MFMediaType_Audio = new Guid(0x73647561, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+    static readonly Guid MFAudioFormat_AAC = new Guid(0x00001610, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+    static readonly Guid MFAudioFormat_PCM = new Guid(0x00000001, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+    static readonly Guid MF_MT_AUDIO_NUM_CHANNELS = new Guid(0x37e48bf5, 0x645e, 0x4c5b, 0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a);
+    static readonly Guid MF_MT_AUDIO_SAMPLES_PER_SECOND = new Guid(0x5faeeae7, 0x0290, 0x4c31, 0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba);
+    static readonly Guid MF_MT_AUDIO_BLOCK_ALIGNMENT = new Guid(0x322de230, 0x9eeb, 0x43bd, 0xab, 0x7a, 0xff, 0x41, 0x22, 0x51, 0x54, 0x1d);
+    static readonly Guid MF_MT_AUDIO_AVG_BYTES_PER_SECOND = new Guid(0x1aab75c8, 0xcfef, 0x451c, 0xab, 0x95, 0xac, 0x03, 0x4b, 0x8e, 0x17, 0x31);
+    static readonly Guid MF_MT_AUDIO_BITS_PER_SAMPLE = new Guid(0xf2deb57f, 0x40fa, 0x4764, 0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1e, 0xb3, 0xfe);
+    static readonly Guid MF_MT_AAC_PAYLOAD_TYPE = new Guid(0xbfbabe79, 0x7434, 0x4d1c, 0x94, 0x43, 0x35, 0x72, 0xa2, 0xb0, 0xf7, 0x3e);
 }
 
 // ---------- COM 声明 ----------

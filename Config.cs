@@ -23,6 +23,8 @@ static class Config
     public static bool DirectCopy { get; set; } = false;     // 框完直接复制，不弹工具栏
     public static int HistoryMax { get; set; } = 100;
     public static bool Hints { get; set; } = true;
+    /// <summary>录制时是否录麦克风声音</summary>
+    public static bool RecordMic { get; set; } = false;
     /// <summary>截屏前等待秒数（0 = 立即）</summary>
     public static int CaptureDelay { get; set; } = 0;
     /// <summary>上次框选的区域（屏幕绝对坐标），用于「捕获上次区域」</summary>
@@ -53,6 +55,7 @@ static class Config
                     case "pinShadow": PinShadow = kv[1].Trim() == "1"; break;
                     case "directCopy": DirectCopy = kv[1].Trim() == "1"; break;
                     case "hints": Hints = kv[1].Trim() == "1"; break;
+                    case "recordMic": RecordMic = kv[1].Trim() == "1"; break;
                     case "captureDelay":
                         if (int.TryParse(kv[1].Trim(), out var dd) && dd >= 0) CaptureDelay = dd;
                         break;
@@ -94,7 +97,8 @@ static class Config
                 "directCopy=" + (DirectCopy ? "1" : "0"),
                 "hints=" + (Hints ? "1" : "0"),
                 "historyMax=" + HistoryMax,
-                "captureDelay=" + CaptureDelay
+                "captureDelay=" + CaptureDelay,
+                "recordMic=" + (RecordMic ? "1" : "0")
             };
             if (LastRegion.Width > 0 && LastRegion.Height > 0)
                 lines.Add("lastRegion=" + LastRegion.X + "," + LastRegion.Y + "," + LastRegion.Width + "," + LastRegion.Height);
