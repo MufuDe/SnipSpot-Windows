@@ -25,6 +25,11 @@ static class Config
     public static bool Hints { get; set; } = true;
     /// <summary>临时把所有全局快捷键停掉（别的软件冲突时用）</summary>
     public static bool DisableHotkeys { get; set; } = false;
+
+    /// <summary>托盘菜单里被用户关掉的条目 id（有快捷键的条目不在这个集合里，永远显示）</summary>
+    public static readonly HashSet<string> MenuHidden = new HashSet<string>();
+
+    public static bool IsMenuHidden(string id) => MenuHidden.Contains(id);
     /// <summary>录制时是否录麦克风声音</summary>
     public static bool RecordMic { get; set; } = false;
     /// <summary>录制时是否录系统声音（WASAPI 回环）</summary>
@@ -62,6 +67,14 @@ static class Config
                     case "directCopy": DirectCopy = kv[1].Trim() == "1"; break;
                     case "hints": Hints = kv[1].Trim() == "1"; break;
                     case "disableHotkeys": DisableHotkeys = kv[1].Trim() == "1"; break;
+                    case "menuHidden":
+                        MenuHidden.Clear();
+                        foreach (var id in kv[1].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            var t = id.Trim();
+                            if (t.Length > 0) MenuHidden.Add(t);
+                        }
+                        break;
                     case "recordMic": RecordMic = kv[1].Trim() == "1"; break;
                     case "recordSystem": RecordSystem = kv[1].Trim() == "1"; break;
                     case "recordCountdown": RecordCountdown = kv[1].Trim() == "1"; break;
@@ -106,6 +119,7 @@ static class Config
                 "directCopy=" + (DirectCopy ? "1" : "0"),
                 "hints=" + (Hints ? "1" : "0"),
                 "disableHotkeys=" + (DisableHotkeys ? "1" : "0"),
+                "menuHidden=" + string.Join(",", MenuHidden),
                 "historyMax=" + HistoryMax,
                 "captureDelay=" + CaptureDelay,
                 "recordMic=" + (RecordMic ? "1" : "0"),
