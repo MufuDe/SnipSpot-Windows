@@ -1608,6 +1608,15 @@ class CaptureForm : Form
             e.SuppressKeyPress = true;
             return;
         }
+        // 隐藏操作栏 = 只读拖动态：编辑类按键全部不响应（只留 Esc 与复制/保存/贴图）
+        if (toolbarHidden && !selecting)
+        {
+            if (e.Control && e.KeyCode == Keys.C) { DoCopy(); return; }
+            if (e.Control && e.KeyCode == Keys.S) { DoSave(); return; }
+            if (e.Control && e.KeyCode == Keys.T) { DoPin(); return; }
+            e.SuppressKeyPress = true;
+            return;
+        }
         if ((e.KeyCode == Keys.Delete || e.KeyCode == Keys.Back) && selectedAnn >= 0 && !selecting)
         {
             if (selectedAnn < anns.Count) anns.RemoveAt(selectedAnn);
