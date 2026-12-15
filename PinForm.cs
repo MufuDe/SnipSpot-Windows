@@ -5,23 +5,28 @@ class PinForm : Form
 {
     public static readonly List<PinForm> All = new List<PinForm>();
 
+    /// <summary>贴图分两组：只显示当前组，另一组藏起来（对应 macOS 版 ⌘F3 换组）</summary>
+    public static int CurrentGroup = 0;
+    public int Group = 0;
+
     Bitmap img;
     float zoom = 1f;
     Point dragFrom;
     bool dragging;
     bool hiddenAll;
 
-    public static PinForm Create(Bitmap bmp, Point screenPos)
+    public static PinForm Create(Bitmap bmp, Point screenPos, float zoom = 1f)
     {
-        var f = new PinForm(bmp, screenPos);
+        var f = new PinForm(bmp, screenPos, zoom);
         f.Show();
         f.Activate();
         return f;
     }
 
-    PinForm(Bitmap bmp, Point pos)
+    PinForm(Bitmap bmp, Point pos, float zoomScale)
     {
         img = bmp;
+        zoom = Math.Max(0.1f, Math.Min(8f, zoomScale));
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
@@ -30,6 +35,7 @@ class PinForm : Form
         BackColor = Color.Black;
         KeyPreview = true;
         Location = pos;
+        Group = CurrentGroup;
         ApplyZoom();
         All.Add(this);
     }
@@ -129,6 +135,18 @@ class PinForm : Form
     {
         All.Remove(this);
         base.OnClosed(e);
+    }
+
+    /// <summary>切到另一组：本组显示、另一组隐藏</summary>
+    public static int SwitchGroup()
+    {
+        CurrentGroup = 1 - CurrentGroup;
+        foreach (var p in All)
+        {
+            if (p.Group == CurrentGroup) p.Show();
+            else p.Hide();
+        }
+        return CurrentGroup;
     }
 
     public static int ToggleAll()
