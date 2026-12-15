@@ -48,6 +48,14 @@ class CaptureForm : Form
     bool lockAspect;
     float lockedAspect = 1f;
 
+    // 放大镜 + 取色
+    const int LoupeCells = 17;      // 取样 17×17 像素
+    const int LoupeCellPx = 11;     // 每个像素放大到 11
+    const int LoupeSize = LoupeCells * LoupeCellPx;
+    Point cursorPos;
+    bool cursorValid;
+    bool loupeOn = true;            // 按住 Alt 临时关掉
+
     public CaptureForm(Screen sc)
     {
         screen = sc;
@@ -118,6 +126,7 @@ class CaptureForm : Form
                 DrawSizeChip(g, sel);
             }
             DrawHint(g);
+            DrawLoupe(g);
             return;
         }
 
@@ -167,6 +176,83 @@ class CaptureForm : Form
         g.FillRectangle(bg, r);
         using var fg = new SolidBrush(Color.FromArgb(220, 255, 255, 255));
         g.DrawString(text, font, fg, r.X + 10, r.Y + 4);
+    }
+
+    /// <summary>鼠标旁的 8×（实际 11×）放大镜：像素坐标 + 色值，按 C 复制</summary>
+    void DrawLoupe(Graphics g)
+    {
+        if (!loupeOn || !cursorValid) return;
+        if (cursorPos.X < 0 || cursorPos.Y < 0 || cursorPos.X >= Width || cursorPos.Y >= Height) return;
+
+        int cx = Math.Min(Math.Max(cursorPos.X, LoupeCells / 2), Math.Max(LoupeCells / 2, shot.Width - LoupeCells / 2 - 1));
+        int cy = Math.Min(Math.Max(cursorPos.Y, LoupeCells / 2), Math.Max(LoupeCells / 2, shot.Height - LoupeCells / 2 - 1));
+        var src = new Rectangle(cx - LoupeCells / 2, cy - LoupeCells / 2, LoupeCells, LoupeCells);
+        if (src.Right > shot.Width || src.Bottom > shot.Height || src.X < 0 || src.Y < 0) return;
+
+        const int textH = 40;
+        int boxW = LoupeSize + 2;
+        int boxH = LoupeSize + textH + 2;
+        int bx = cursorPos.X + 26;
+        int by = cursorPos.Y + 26;
+        if (bx + boxW > Width - 4) bx = cursorPos.X - boxW - 26;
+        if (by + boxH > Height - 4) by = cursorPos.Y - boxH - 26;
+        bx = Math.Max(4, Math.Min(bx, Width - boxW - 4));
+        by = Math.Max(4, Math.Min(by, Height - boxH - 4));
+
+        Color sampled;
+        try { sampled = shot.GetPixel(cursorPos.X, cursorPos.Y); }
+        catch (Exception) { return; }
+
+        var outer = new Rectangle(bx, by, boxW, boxH);
+        using (var bg = new SolidBrush(Color.FromArgb(235, 26, 26, 28)))
+            g.FillRectangle(bg, outer);
+
+        var oldInterp = g.InterpolationMode;
+        var oldOffset = g.PixelOffsetMode;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        var dst = new Rectangle(bx + 1, by + 1, LoupeSize, LoupeSize);
+        g.DrawImage(shot, dst, src, GraphicsUnit.Pixel);
+        g.InterpolationMode = oldInterp;
+        g.PixelOffsetMode = oldOffset;
+
+        // 网格
+        using (var grid = new Pen(Color.FromArgb(38, 255, 255, 255), 1f))
+        {
+            for (int i = 1; i < LoupeCells; i++)
+            {
+                int gx = dst.X + i * LoupeCellPx;
+                int gy = dst.Y + i * LoupeCellPx;
+                g.DrawLine(grid, gx, dst.Top, gx, dst.Bottom);
+                g.DrawLine(grid, dst.Left, gy, dst.Right, gy);
+            }
+        }
+        // 中心像素高亮
+        var center = new Rectangle(dst.X + (LoupeCells / 2) * LoupeCellPx, dst.Y + (LoupeCells / 2) * LoupeCellPx,
+                                   LoupeCellPx, LoupeCellPx);
+        using (var mark = new Pen(Color.FromArgb(255, 255, 255), 2f))
+            g.DrawRectangle(mark, center);
+        using (var cross = new Pen(Color.FromArgb(220, 0, 150, 255), 1f))
+        {
+            g.DrawLine(cross, dst.Left, dst.Top + LoupeSize / 2, dst.Right, dst.Top + LoupeSize / 2);
+            g.DrawLine(cross, dst.Left + LoupeSize / 2, dst.Top, dst.Left + LoupeSize / 2, dst.Bottom);
+        }
+
+        // 底部：色块 + 色值 + 坐标
+        var swatch = new Rectangle(bx + 8, by + LoupeSize + 9, 22, 22);
+        using (var sb = new SolidBrush(sampled))
+            g.FillRectangle(sb, swatch);
+        using (var sp = new Pen(Color.FromArgb(120, 255, 255, 255), 1f))
+            g.DrawRectangle(sp, swatch);
+
+        var hex = "#" + sampled.R.ToString("X2") + sampled.G.ToString("X2") + sampled.B.ToString("X2");
+        using var mono = new Font("Consolas", 13f, GraphicsUnit.Pixel);
+        using var small = new Font("Consolas", 11f, GraphicsUnit.Pixel);
+        using var white = new SolidBrush(Color.White);
+        using var gray = new SolidBrush(Color.FromArgb(160, 255, 255, 255));
+        g.DrawString(hex, mono, white, swatch.Right + 8, by + LoupeSize + 8);
+        g.DrawString(cursorPos.X + ", " + cursorPos.Y + "   C 复制色值", small, gray,
+                     swatch.Right + 8, by + LoupeSize + 24);
     }
 
     void DrawSizeChip(Graphics g, Rectangle r)
@@ -448,6 +534,8 @@ class CaptureForm : Form
         base.OnMouseDown(e);
         Focus();
         var p = e.Location;
+        cursorPos = p;
+        cursorValid = true;
 
         if (selecting)
         {
@@ -512,6 +600,8 @@ class CaptureForm : Form
     {
         base.OnMouseMove(e);
         var p = e.Location;
+        cursorPos = p;
+        cursorValid = true;
 
         if (draggingSel)
         {
@@ -845,6 +935,14 @@ class CaptureForm : Form
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.Alt && !loupeOn) return;
+        if (e.KeyCode == Keys.Menu) { loupeOn = false; Invalidate(); return; }
+        if (selecting && e.KeyCode == Keys.C && !e.Control && !e.Shift && !e.Alt)
+        {
+            CopyPixelColor();
+            e.SuppressKeyPress = true;
+            return;
+        }
         if (textBox != null) return;
 
         if (e.KeyCode == Keys.Escape)
@@ -878,6 +976,34 @@ class CaptureForm : Form
             tool = (Tool)(e.KeyCode - Keys.D1);
             Invalidate();
         }
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (e.KeyCode == Keys.Menu && !loupeOn)
+        {
+            loupeOn = true;
+            Invalidate();
+        }
+    }
+
+    /// <summary>取鼠标下方那个像素的颜色，按 #RRGGBB 复制</summary>
+    void CopyPixelColor()
+    {
+        try
+        {
+            var c = shot.GetPixel(Math.Max(0, Math.Min(cursorPos.X, shot.Width - 1)),
+                                  Math.Max(0, Math.Min(cursorPos.Y, shot.Height - 1)));
+            var hex = "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+            for (int i = 0; i < 5; i++)
+            {
+                try { Clipboard.SetText(hex); break; }
+                catch (Exception) { Thread.Sleep(30); }
+            }
+            Toast?.Invoke("已复制颜色 " + hex);
+        }
+        catch (Exception) { }
     }
 
     // ---------- 导出 ----------
