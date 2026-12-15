@@ -72,6 +72,11 @@ class CaptureForm : Form
     Rectangle hoverRect = Rectangle.Empty;
     bool pendingPick;
 
+    // 图层面板（标注列表）
+    bool layersOpen;
+    Rectangle layersPanelRect;
+    readonly List<(Rectangle rect, int action, int index)> layersHit = new List<(Rectangle, int, int)>();
+
     // 标注选中 / 拖动
     int selectedAnn = -1;
     bool movingAnn;
@@ -229,6 +234,7 @@ class CaptureForm : Form
         DrawSizeChip(g, sel);
         DrawMovePill(g);
         if (!toolbarHidden) DrawToolbar(g);
+        if (!toolbarHidden && layersOpen) DrawLayers(g);
         else DrawHiddenHint(g);
     }
 
@@ -482,7 +488,7 @@ class CaptureForm : Form
     {
         toolbarItems.Clear();
         const int h = 44, btn = 32, gap = 4, dot = 18, colorCount = 6;
-        int width = 12 + 7 * (btn + gap) + 8 + colorCount * 20 + 6 + 5 * (btn + gap) + 12;
+        int width = 12 + 7 * (btn + gap) + 8 + colorCount * 20 + 6 + 6 * (btn + gap) + 12;
         int y;
         if (sel.Bottom + h + 12 < Height - 10) y = sel.Bottom + 12;
         else y = Math.Max(10, sel.Top - h - 12);
@@ -504,7 +510,7 @@ class CaptureForm : Form
             cursor += 20;
         }
         cursor += 6;
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 6; i++)
         {
             toolbarItems.Add((new Rectangle(cursor, by, btn, btn), 20 + i));
             cursor += btn + gap;
@@ -520,6 +526,7 @@ class CaptureForm : Form
         22 => "保存  Ctrl+S",
         23 => "贴图  Ctrl+T",
         24 => "关闭  Esc",
+        25 => "图层  L",
         _ => ""
     };
 
@@ -598,6 +605,144 @@ class CaptureForm : Form
             }
         }
         DrawTooltip(g);
+    }
+
+    static string AnnLabel(Annotation a, int index)
+    {
+        switch (a.Kind)
+        {
+            case Tool.Rect: return "矩形";
+            case Tool.Ellipse: return "椭圆";
+            case Tool.Arrow: return "箭头";
+            case Tool.Pen: return "画笔";
+            case Tool.Text: return a.Text.Length > 0 ? "文字：" + a.Text : "文字";
+            case Tool.Mosaic: return "马赛克";
+            case Tool.Number: return "序号 " + a.Number;
+            default: return "标注";
+        }
+    }
+
+    /// <summary>图层面板：最新的在最上面，点一行=选中，右边 × 删除，底部可上下移</summary>
+    void DrawLayers(Graphics g)
+    {
+        const int rowH = 26, pad = 10, footerH = 34, w = 208;
+        int rows = Math.Min(anns.Count, 9);
+        int h = pad + 20 + Math.Max(1, rows) * rowH + footerH + pad;
+        int x = sel.Right + 12;
+        if (x + w > Width - 8) x = sel.Left - w - 12;
+        if (x < 8) x = Math.Max(8, Math.Min(sel.Right - w - 8, Width - w - 8));
+        int y = Math.Max(8, Math.Min(sel.Top, Height - h - 8));
+        layersPanelRect = new Rectangle(x, y, w, h);
+
+        layersHit.Clear();
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        for (int i = 4; i >= 1; i--)
+        {
+            var sr = new RectangleF(layersPanelRect.X - i, layersPanelRect.Y - i + 2, w + i * 2, h + i * 2);
+            using var sp = Round(sr, 11f + i);
+            using var sb = new SolidBrush(Color.FromArgb(9, 0, 0, 0));
+            g.FillPath(sb, sp);
+        }
+        using (var path = Round(new RectangleF(x, y, w, h), 11f))
+        using (var bg = new SolidBrush(BarBg))
+            g.FillPath(bg, path);
+        using (var path = Round(new RectangleF(x + 0.5f, y + 0.5f, w - 1, h - 1), 11f))
+        using (var pen = new Pen(BarBorder, 1f))
+            g.DrawPath(pen, path);
+
+        using (var font = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (var fg = new SolidBrush(IconFg))
+            g.DrawString("图层（" + anns.Count + "）", font, fg, x + pad, y + pad);
+
+        using var rowFont = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
+        int rowY = y + pad + 20;
+        if (anns.Count == 0)
+        {
+            using var empty = new SolidBrush(Color.FromArgb(150, 152, 160));
+            g.DrawString("还没有标注，画两笔试试", rowFont, empty, x + pad, rowY + 4);
+        }
+        for (int i = 0; i < rows; i++)
+        {
+            int idx = anns.Count - 1 - i;      // 最新的画最上面
+            var a = anns[idx];
+            var row = new Rectangle(x + 6, rowY + i * rowH, w - 12, rowH - 2);
+            bool selRow = idx == selectedAnn;
+            if (selRow)
+            {
+                using var path = Round(new RectangleF(row.X, row.Y, row.Width, row.Height), 6f);
+                using var hl = new SolidBrush(Color.FromArgb(70, Accent));
+                g.FillPath(hl, path);
+            }
+            using (var dot = new SolidBrush(a.Color))
+                g.FillEllipse(dot, row.X + 6, row.Y + rowH / 2 - 9, 10, 10);
+            using (var fg2 = new SolidBrush(IconFg))
+                g.DrawString(AnnLabel(a, idx), rowFont, fg2, row.X + 22, row.Y + 5);
+
+            var del = new Rectangle(row.Right - 22, row.Y + 4, 18, 16);
+            using (var fg3 = new SolidBrush(Color.FromArgb(190, 190, 196)))
+                g.DrawString("×", rowFont, fg3, del.X + 4, del.Y - 1);
+
+            layersHit.Add((row, 0, idx));      // 0 = 选中
+            layersHit.Add((del, 1, idx));      // 1 = 删除
+        }
+
+        // 底部：上移 / 下移
+        int fy = y + h - pad - 24;
+        var up = new Rectangle(x + 8, fy, 56, 24);
+        var down = new Rectangle(x + 70, fy, 56, 24);
+        using (var brush = new SolidBrush(Color.FromArgb(48, 50, 56)))
+        {
+            foreach (var b in new[] { up, down })
+            {
+                using var path = Round(new RectangleF(b.X, b.Y, b.Width, b.Height), 6f);
+                g.FillPath(brush, path);
+            }
+        }
+        using (var fg4 = new SolidBrush(IconFg))
+        {
+            g.DrawString("上移", rowFont, fg4, up.X + 14, up.Y + 4);
+            g.DrawString("下移", rowFont, fg4, down.X + 14, down.Y + 4);
+        }
+        layersHit.Add((up, 2, selectedAnn));      // 2 = 上移一层
+        layersHit.Add((down, 3, selectedAnn));    // 3 = 下移一层
+    }
+
+    /// <summary>图层面板的点击处理，返回 true 表示这次点击被面板吃掉了</summary>
+    bool LayersClick(Point p)
+    {
+        if (!layersOpen || toolbarHidden) return false;
+        if (!layersPanelRect.Contains(p)) return false;
+        if (layersHit.Count == 0) { Invalidate(); return true; }
+        foreach (var (rect, action, index) in layersHit)
+        {
+            if (!rect.Contains(p)) continue;
+            switch (action)
+            {
+                case 0:
+                    selectedAnn = index;
+                    break;
+                case 1:
+                    if (index >= 0 && index < anns.Count) anns.RemoveAt(index);
+                    selectedAnn = -1;
+                    break;
+                case 2: MoveLayer(index, +1); break;
+                case 3: MoveLayer(index, -1); break;
+            }
+            Invalidate();
+            return true;
+        }
+        return true;   // 点在面板空白处也别穿透到图上
+    }
+
+    void MoveLayer(int index, int delta)
+    {
+        if (index < 0 || index >= anns.Count) return;
+        int to = index + delta;
+        if (to < 0 || to >= anns.Count) return;
+        var a = anns[index];
+        anns.RemoveAt(index);
+        anns.Insert(to, a);
+        selectedAnn = to;
     }
 
     /// <summary>悬停在某个按钮上时，上面弹一个中文名的小气泡</summary>
@@ -710,6 +855,11 @@ class CaptureForm : Form
                 g.DrawEllipse(pen, r.Left + 3, r.Top, r.Width - 6, r.Height - 8);
                 g.DrawLine(pen, r.Left + r.Width / 2, r.Top + r.Height - 8, r.Left + r.Width / 2, r.Bottom);
                 break;
+            case 25: // 图层（三条堆叠的线，最上面一条短一些）
+                g.DrawLine(pen, r.Left, r.Top + 2, r.Right, r.Top + 2);
+                g.DrawLine(pen, r.Left, r.Top + r.Height / 2, r.Right, r.Top + r.Height / 2);
+                g.DrawLine(pen, r.Left, r.Bottom - 2, r.Left + r.Width * 2 / 3, r.Bottom - 2);
+                break;
             case 24: // 关闭
                 using (var red = IconPen(Color.FromArgb(255, 69, 58)))
                 {
@@ -784,6 +934,8 @@ class CaptureForm : Form
             }
             return;
         }
+
+        if (LayersClick(p)) return;   // 图层面板的点击先吃掉
 
         if (e.Button == MouseButtons.Right && sizeChipRect.Contains(p)) { ShowChipMenu(p); return; }
 
@@ -1295,7 +1447,14 @@ class CaptureForm : Form
     void ExecuteToolbar(int action)
     {
         if (action < 7) { tool = (Tool)action; Invalidate(); }
-        else if (action < 16) { colorIndex = action - 10; Invalidate(); }
+        else if (action < 16)
+        {
+            colorIndex = action - 10;
+            // 已经选中某一层时，换色就是给这一层换色
+            if (selectedAnn >= 0 && selectedAnn < anns.Count)
+                anns[selectedAnn].Color = Renderer.Palette[colorIndex];
+            Invalidate();
+        }
         else
         {
             switch (action)
@@ -1312,6 +1471,11 @@ class CaptureForm : Form
                 case 22: DoSave(); break;
                 case 23: DoPin(); break;
                 case 24: CloseAll(); break;
+                case 25:
+                    layersOpen = !layersOpen;
+                    layersHit.Clear();
+                    Invalidate();
+                    break;
             }
         }
     }
@@ -1456,6 +1620,16 @@ class CaptureForm : Form
         if (e.Control && e.KeyCode == Keys.T) { if (!selecting) DoPin(); return; }
         if (e.Control && e.KeyCode == Keys.Z) { if (anns.Count > 0) { anns.RemoveAt(anns.Count - 1); Invalidate(); } return; }
         if (e.KeyCode == Keys.Enter) { if (!selecting) DoCopy(); return; }
+
+        if (!selecting && e.KeyCode == Keys.L && !e.Control && !e.Alt)
+        {
+            layersOpen = !layersOpen;
+            layersHit.Clear();
+            Invalidate();
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            return;
+        }
 
         if (!selecting && !toolbarHidden && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D7)
         {
