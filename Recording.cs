@@ -79,6 +79,12 @@ class RecordingSession
     readonly int width, height;
     Thread thread;
     volatile bool stopping;
+    volatile bool paused;
+    long pauseOffset;                 // 暂停累计的 ticks，写帧时间要减掉
+    public bool Paused => paused;
+    public Bitmap Thumbnail;          // 第一帧缩略图，结束窗用来做预览
+    public TimeSpan Duration { get; private set; }
+    public long FileBytes { get; private set; }
     public event Action<TimeSpan> TimeChanged;
     public event Action<string> Finished;
     public event Action<string> Failed;
@@ -102,8 +108,14 @@ class RecordingSession
         thread.Start();
     }
 
+    public void TogglePause()
+    {
+        paused = !paused;
+    }
+
     public void Stop()
     {
+        paused = false;
         stopping = true;
         if (thread != null && !thread.Join(4000))
         {
@@ -129,9 +141,20 @@ class RecordingSession
 
             while (!stopping)
             {
+                // 暂停：不写帧，也不计时（停下时画面和时长都原地不动）
+                if (paused)
+                {
+                    long p0 = sw.Elapsed.Ticks;
+                    while (paused && !stopping) Thread.Sleep(10);
+                    pauseOffset += sw.Elapsed.Ticks - p0;
+                    continue;
+                }
+
+                long recorded = sw.Elapsed.Ticks - pauseOffset;
                 long target = frameIndex * frameTicks;
-                while (!stopping && sw.Elapsed.Ticks < target) Thread.Sleep(1);
+                while (!stopping && !paused && sw.Elapsed.Ticks - pauseOffset < target) Thread.Sleep(1);
                 if (stopping) break;
+                if (paused) continue;
 
                 try
                 {
@@ -145,15 +168,17 @@ class RecordingSession
                 }
 
                 FlipIntoFrame(bmp, frame);
-                long now = sw.Elapsed.Ticks;
+                if (Thumbnail == null) Thumbnail = new Bitmap(bmp);
+                long now = sw.Elapsed.Ticks - pauseOffset;
                 long duration = Math.Max(1, now - lastTime);
                 writer.WriteFrame(frame, lastTime, duration);
                 lastTime = now;
                 frameIndex++;
 
-                if (frameIndex % this.fps == 0)
+                if (frameIndex % 6 == 0)
                 {
-                    var t = sw.Elapsed;
+                    Duration = TimeSpan.FromTicks(lastTime);
+                    var t = Duration;
                     try { TimeChanged?.Invoke(t); } catch (Exception) { }
                 }
             }
@@ -164,6 +189,8 @@ class RecordingSession
                 writer.WriteFrame(new byte[width * height * 4], 0, frameTicks);
             }
             writer.Close();
+            Duration = TimeSpan.FromTicks(Math.Max(0, lastTime));
+            try { FileBytes = new FileInfo(path).Length; } catch (Exception) { }
             try { Finished?.Invoke(path); } catch (Exception) { }
         }
         catch (Exception ex)

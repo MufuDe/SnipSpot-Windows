@@ -151,7 +151,7 @@ class TrayContext : ApplicationContext
             catch (Exception) { }
         }));
         menu.Items.Add(Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.4.0\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.4.1\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("退出", "", (s, e) => Quit()));

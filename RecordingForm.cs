@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Drawing.Drawing2D;
 
 namespace SnipSpot;
@@ -40,14 +41,16 @@ class RecordBorderForm : Form
     }
 }
 
-/// <summary>录制控制条：红点 + 时长 + 停止</summary>
+/// <summary>录制控制条：红点 + 时长 + 暂停/继续 + 停止</summary>
 class RecordingForm : Form
 {
     readonly RecordingSession session;
     readonly RecordBorderForm border;
     readonly Label time;
-    readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 250 };
-    DateTime startedAt = DateTime.Now;
+    readonly Button pauseBtn;
+    readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 200 };
+
+    public static Action<string> Recorder_Toast;
 
     public RecordingForm(RecordingSession session)
     {
@@ -58,7 +61,7 @@ class RecordingForm : Form
         StartPosition = FormStartPosition.Manual;
         BackColor = Color.FromArgb(30, 31, 35);
         DoubleBuffered = true;
-        Size = new Size(196, 46);
+        Size = new Size(276, 46);
 
         var r = session.Rect;
         int x = r.Left + (r.Width - Width) / 2;
@@ -75,9 +78,29 @@ class RecordingForm : Form
             Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold),
             AutoSize = false,
             TextAlign = ContentAlignment.MiddleLeft,
-            Bounds = new Rectangle(34, 0, 74, 46)
+            Bounds = new Rectangle(34, 0, 72, 46)
         };
         Controls.Add(time);
+
+        pauseBtn = new Button
+        {
+            Text = "暂停",
+            FlatStyle = FlatStyle.Flat,
+            ForeColor = Color.FromArgb(235, 235, 238),
+            BackColor = Color.FromArgb(62, 64, 70),
+            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+            Bounds = new Rectangle(112, 9, 76, 28),
+            Cursor = Cursors.Hand
+        };
+        pauseBtn.FlatAppearance.BorderSize = 0;
+        pauseBtn.Click += (s, e) =>
+        {
+            session.TogglePause();
+            pauseBtn.Text = session.Paused ? "继续" : "暂停";
+            pauseBtn.BackColor = session.Paused ? Color.FromArgb(255, 190, 60) : Color.FromArgb(62, 64, 70);
+            Invalidate();
+        };
+        Controls.Add(pauseBtn);
 
         var stop = new Button
         {
@@ -86,7 +109,7 @@ class RecordingForm : Form
             ForeColor = Color.White,
             BackColor = Color.FromArgb(255, 69, 58),
             Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
-            Bounds = new Rectangle(112, 9, 72, 28),
+            Bounds = new Rectangle(196, 9, 68, 28),
             Cursor = Cursors.Hand
         };
         stop.FlatAppearance.BorderSize = 0;
@@ -100,19 +123,15 @@ class RecordingForm : Form
         session.Finished += OnFinished;
         session.Failed += OnFailed;
 
-        tick.Tick += (s, e) =>
-        {
-            var t = DateTime.Now - startedAt;
-            time.Text = t.TotalHours >= 1
-                ? ((int)t.TotalHours) + ":" + t.ToString("mm\\:ss")
-                : t.ToString("mm\\:ss");
-            time.ForeColor = Color.FromArgb(255, 69, 58);
-            Invalidate();
-        };
+        tick.Tick += (s, e) => Invalidate();
         tick.Start();
     }
 
     protected override bool ShowWithoutActivation => true;
+
+    static string Fmt(TimeSpan t) => t.TotalHours >= 1
+        ? ((int)t.TotalHours) + ":" + t.ToString("mm\\:ss")
+        : t.ToString("mm\\:ss");
 
     void OnTime(TimeSpan t)
     {
@@ -122,9 +141,7 @@ class RecordingForm : Form
             BeginInvoke(new Action(() =>
             {
                 if (IsDisposed) return;
-                time.Text = t.TotalHours >= 1
-                    ? ((int)t.TotalHours) + ":" + t.ToString("mm\\:ss")
-                    : t.ToString("mm\\:ss");
+                time.Text = Fmt(t);
             }));
         }
         catch (Exception) { }
@@ -137,10 +154,11 @@ class RecordingForm : Form
         {
             BeginInvoke(new Action(() =>
             {
+                var thumb = session.Thumbnail;
+                var duration = session.Duration;
+                var bytes = session.FileBytes;
                 Close();
-                Recorder_Toast?.Invoke("录制完成：" + path);
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = true }); }
-                catch (Exception) { }
+                new RecordResultForm(path, thumb, duration, bytes).Show();
             }));
         }
         catch (Exception) { }
@@ -160,8 +178,6 @@ class RecordingForm : Form
         catch (Exception) { }
     }
 
-    public static Action<string> Recorder_Toast;
-
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -173,12 +189,12 @@ class RecordingForm : Form
         using (var pen = new Pen(Color.FromArgb(38, 255, 255, 255)))
             g.DrawPath(pen, path);
 
-        // 红点
-        using (var dot = new SolidBrush(Color.FromArgb(255, 69, 58)))
-            g.FillEllipse(dot, 14, Height / 2 - 5, 10, 10);
+        // 红点：暂停时变灰
+        using var dot = new SolidBrush(session.Paused ? Color.FromArgb(150, 152, 160) : Color.FromArgb(255, 69, 58));
+        g.FillEllipse(dot, 14, Height / 2 - 5, 10, 10);
     }
 
-    static GraphicsPath Round(RectangleF r, float radius)
+    internal static GraphicsPath Round(RectangleF r, float radius)
     {
         var path = new GraphicsPath();
         float d = radius * 2;
@@ -199,5 +215,101 @@ class RecordingForm : Form
         session.Finished -= OnFinished;
         session.Failed -= OnFailed;
         if (Recorder.IsRecording) Recorder.Stop();
+    }
+}
+
+/// <summary>录完的小窗：预览 + 拷贝视频（可直接粘到微信）+ 定位文件 + 删除</summary>
+class RecordResultForm : Form
+{
+    readonly string path;
+
+    public RecordResultForm(string path, Bitmap thumb, TimeSpan duration, long bytes)
+    {
+        this.path = path;
+        Text = "录制完成";
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Color.FromArgb(30, 31, 35);
+        ClientSize = new Size(460, 302);
+        TopMost = true;
+
+        var preview = new PictureBox
+        {
+            Bounds = new Rectangle(16, 16, 428, 180),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            BackColor = Color.FromArgb(18, 19, 22),
+            Image = thumb != null ? new Bitmap(thumb) : null
+        };
+        Controls.Add(preview);
+
+        var name = new Label
+        {
+            Text = Path.GetFileName(path),
+            ForeColor = Color.FromArgb(235, 235, 238),
+            Font = new Font("Microsoft YaHei UI", 9.5f),
+            Bounds = new Rectangle(16, 204, 428, 22)
+        };
+        Controls.Add(name);
+
+        var info = new Label
+        {
+            Text = "时长 " + (duration.TotalHours >= 1 ? ((int)duration.TotalHours) + ":" + duration.ToString("mm\\:ss") : duration.ToString("mm\\:ss"))
+                 + "    ·    " + (bytes / 1024.0 / 1024.0).ToString("0.0") + " MB    ·    H.264 MP4",
+            ForeColor = Color.FromArgb(150, 152, 160),
+            Font = new Font("Microsoft YaHei UI", 9f),
+            Bounds = new Rectangle(16, 228, 428, 20)
+        };
+        Controls.Add(info);
+
+        int bx = 16;
+        bx = AddButton("拷贝视频", bx, Color.FromArgb(10, 132, 255), () =>
+        {
+            try
+            {
+                var files = new StringCollection { path };
+                Clipboard.SetFileDropList(files);
+                RecordingForm.Recorder_Toast?.Invoke("视频已拷贝，去微信里 Ctrl+V 就能发");
+            }
+            catch (Exception ex) { MessageBox.Show("拷贝失败：" + ex.Message); }
+        });
+        bx = AddButton("显示文件", bx, Color.FromArgb(62, 64, 70), () =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = true }); }
+            catch (Exception) { }
+        });
+        bx = AddButton("删除", bx, Color.FromArgb(62, 64, 70), () =>
+        {
+            try { File.Delete(path); } catch (Exception) { }
+            Close();
+        });
+        AddButton("关闭", bx, Color.FromArgb(62, 64, 70), Close);
+
+        AcceptButton = null;
+        KeyPreview = true;
+        KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Escape) Close();
+            if (e.Control && e.KeyCode == Keys.C) Clipboard.SetFileDropList(new StringCollection { path });
+        };
+    }
+
+    int AddButton(string text, int x, Color back, Action onClick)
+    {
+        var b = new Button
+        {
+            Text = text,
+            FlatStyle = FlatStyle.Flat,
+            ForeColor = Color.White,
+            BackColor = back,
+            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+            Bounds = new Rectangle(x, 258, 104, 30),
+            Cursor = Cursors.Hand
+        };
+        b.FlatAppearance.BorderSize = 0;
+        b.Click += (s, e) => onClick();
+        Controls.Add(b);
+        return x + 112;
     }
 }
