@@ -75,31 +75,97 @@ class TrayContext : ApplicationContext
 
     // ---------- 菜单 ----------
 
+    /// <summary>菜单条目清单：设置窗按这个渲染勾选列表。
+    /// hasHotkey = true 的条目带全局快捷键，永远显示、不可关（关掉用户会以为是 bug）。</summary>
+    public static readonly (string section, string id, string title, bool hasHotkey)[] Catalog =
+    {
+        ("截屏", "shot", "截屏", true),
+        ("截屏", "autocopy", "截屏并自动复制", true),
+        ("截屏", "quicksave", "自定义截屏（框完直接另存为）", true),
+        ("截屏", "lastregion", "捕获上次区域", true),
+
+        ("滚动与校正", "scroll", "滚动截屏…", true),
+        ("滚动与校正", "quad", "四点透视校正…", true),
+        ("滚动与校正", "ocr", "识别文字与二维码…", true),
+
+        ("录制", "recordregion", "录制区域…", true),
+        ("录制", "recordscreen", "录制整个屏幕", false),
+        ("录制", "recordmic", "录制时录麦克风声音", false),
+        ("录制", "recordsystem", "录制时录系统声音（电脑里放的声音）", false),
+        ("录制", "recordcountdown", "录制前 3 秒倒计时", false),
+        ("录制", "openvideo", "打开视频文件夹", false),
+
+        ("贴图", "pin", "贴图", true),
+        ("贴图", "pintoggle", "隐藏 / 显示所有贴图", true),
+        ("贴图", "pingroup", "切换到另一贴图组", true),
+        ("贴图", "recents", "最近捕获", false),
+        ("贴图", "clearhistory", "清空截屏历史", false),
+
+        ("开关", "delay", "延时捕获", false),
+        ("开关", "nohotkeys", "禁用全局快捷键", false),
+        ("开关", "settings", "设置…", true),
+        ("开关", "menucfg", "菜单显示…", false),
+
+        ("其它", "histfolder", "打开历史文件夹", false),
+        ("其它", "about", "关于 SnipSpot", false)
+    };
+
+    static bool IsFixed(string id)
+    {
+        foreach (var c in Catalog) if (c.id == id) return c.hasHotkey;
+        return false;
+    }
+
     ContextMenuStrip BuildMenu()
     {
         var menu = new ContextMenuStrip();
         menu.Font = new Font("Microsoft YaHei UI", 9f);
+        // 每次弹出前按当前配置重建：改了「菜单显示」马上生效
+        menu.Opening += (s, e) =>
+        {
+            while (menu.Items.Count > 0)
+            {
+                var old = menu.Items[0];
+                menu.Items.RemoveAt(0);
+                old.Dispose();
+            }
+            FillMenu(menu);
+            RefreshDynamic();
+        };
+        return menu;
+    }
+
+    void FillMenu(ContextMenuStrip menu)
+    {
+        string lastSection = null;
+
+        void Add(string id, string section, ToolStripItem item, bool forceShow = false)
+        {
+            if (!forceShow && !IsFixed(id) && Config.IsMenuHidden(id)) return;
+            if (lastSection != null && lastSection != section) menu.Items.Add(new ToolStripSeparator());
+            lastSection = section;
+            menu.Items.Add(item);
+        }
 
         // 1. 截屏
-        menu.Items.Add(Item("截屏", "F1", (s, e) => StartCapture()));
-        menu.Items.Add(Item("截屏并自动复制", "Ctrl+F1", (s, e) => StartCapture(copy: true)));
-        menu.Items.Add(Item("自定义截屏（框完直接另存为）", "Shift+F1", (s, e) => StartQuickSave()));
-        menu.Items.Add(Item("捕获上次区域", "Alt+F1", (s, e) => CaptureLastRegion()));
-        menu.Items.Add(new ToolStripSeparator());
+        Add("shot", "截屏", Item("截屏", "F1", (s, e) => StartCapture()));
+        Add("autocopy", "截屏", Item("截屏并自动复制", "Ctrl+F1", (s, e) => StartCapture(copy: true)));
+        Add("quicksave", "截屏", Item("自定义截屏（框完直接另存为）", "Shift+F1", (s, e) => StartQuickSave()));
+        Add("lastregion", "截屏", Item("捕获上次区域", "Alt+F1", (s, e) => CaptureLastRegion()));
 
         // 2. 滚动与校正
-        menu.Items.Add(Item("滚动截屏…", "Ctrl+Shift+S", (s, e) => StartScroll()));
-        menu.Items.Add(Item("四点透视校正…", "Ctrl+Shift+P", (s, e) => StartPerspective()));
-        menu.Items.Add(Item("识别文字与二维码…", "Ctrl+Shift+T", (s, e) => StartOcr()));
-        menu.Items.Add(new ToolStripSeparator());
+        Add("scroll", "滚动与校正", Item("滚动截屏…", "Ctrl+Shift+S", (s, e) => StartScroll()));
+        Add("quad", "滚动与校正", Item("四点透视校正…", "Ctrl+Shift+P", (s, e) => StartPerspective()));
+        Add("ocr", "滚动与校正", Item("识别文字与二维码…", "Ctrl+Shift+T", (s, e) => StartOcr()));
 
-        // 2.5 录制
-        menu.Items.Add(Item("录制区域…", "Ctrl+Shift+R", (s, e) =>
+        // 3. 录制
+        Add("recordregion", "录制", Item("录制区域…", "Ctrl+Shift+R", (s, e) =>
         {
             RecordingForm.Recorder_Toast = msg => { if (Config.Hints) Balloon("SnipSpot", msg); };
             Recorder.StartRegion();
         }));
-        menu.Items.Add(Item("录制整个屏幕", "", (s, e) => StartRecordFull()));
+        Add("recordscreen", "录制", Item("录制整个屏幕", "", (s, e) => StartRecordFull()));
+
         var micItem = new ToolStripMenuItem("录制时录麦克风声音") { Checked = Config.RecordMic };
         micItem.Click += (s, e) =>
         {
@@ -109,7 +175,8 @@ class TrayContext : ApplicationContext
             if (Config.Hints)
                 Balloon("录制声音", Config.RecordMic ? "下次录制会带上麦克风（系统声音在下面单独一项）" : "已改成静音录制");
         };
-        menu.Items.Add(micItem);
+        Add("recordmic", "录制", micItem);
+
         var sysItem = new ToolStripMenuItem("录制时录系统声音（电脑里放的声音）") { Checked = Config.RecordSystem };
         sysItem.Click += (s, e) =>
         {
@@ -119,7 +186,7 @@ class TrayContext : ApplicationContext
             if (Config.Hints)
                 Balloon("录制声音", Config.RecordSystem ? "下次录制会带上系统声音（和麦克风一起混进同一条音轨）" : "已关闭系统声音");
         };
-        menu.Items.Add(sysItem);
+        Add("recordsystem", "录制", sysItem);
 
         var cdItem = new ToolStripMenuItem("录制前 3 秒倒计时") { Checked = Config.RecordCountdown };
         cdItem.Click += (s, e) =>
@@ -128,43 +195,42 @@ class TrayContext : ApplicationContext
             cdItem.Checked = Config.RecordCountdown;
             Config.Save();
         };
-        menu.Items.Add(cdItem);
-        menu.Items.Add(Item("打开视频文件夹", "", (s, e) =>
+        Add("recordcountdown", "录制", cdItem);
+
+        Add("openvideo", "录制", Item("打开视频文件夹", "", (s, e) =>
         {
             try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Recorder.VideosDir + "\"") { UseShellExecute = true }); }
             catch (Exception) { }
         }));
-        menu.Items.Add(new ToolStripSeparator());
 
-        // 3. 贴图
-        menu.Items.Add(Item("贴图", "F3", (s, e) => PinClipboard()));
+        // 4. 贴图
+        Add("pin", "贴图", Item("贴图", "F3", (s, e) => PinClipboard()));
         miPinToggle = Item("隐藏所有贴图", "Shift+F3", (s, e) =>
         {
             PinForm.ToggleAll();
             RefreshDynamic();
         });
-        menu.Items.Add(miPinToggle);
+        Add("pintoggle", "贴图", miPinToggle);
         miGroup = Item("切换到另一贴图组", "Ctrl+F3", (s, e) =>
         {
             PinForm.SwitchGroup();
             RefreshDynamic();
             if (Config.Hints) Balloon("贴图组", "现在是第 " + (PinForm.CurrentGroup + 1) + " 组");
         });
-        menu.Items.Add(miGroup);
+        Add("pingroup", "贴图", miGroup);
 
         miRecents = new ToolStripMenuItem("最近捕获");
         miRecents.DropDownOpening += (s, e) => FillRecents(miRecents);
-        menu.Items.Add(miRecents);
+        Add("recents", "贴图", miRecents);
 
         miClear = Item("清空截屏历史", "", (s, e) =>
         {
             int n = ClearHistory();
             Balloon("截屏历史", n > 0 ? "已清空 " + n + " 张" : "历史本来就是空的");
         });
-        menu.Items.Add(miClear);
-        menu.Items.Add(new ToolStripSeparator());
+        Add("clearhistory", "贴图", miClear);
 
-        // 4. 开关
+        // 5. 开关
         var delayMenu = new ToolStripMenuItem("延时捕获");
         foreach (var sec in new[] { 0, 3, 5, 10, 30 })
         {
@@ -185,7 +251,7 @@ class TrayContext : ApplicationContext
             };
             delayMenu.DropDownItems.Add(it);
         }
-        menu.Items.Add(delayMenu);
+        Add("delay", "开关", delayMenu);
 
         var noHotkeyItem = new ToolStripMenuItem("禁用全局快捷键") { Checked = Config.DisableHotkeys };
         noHotkeyItem.Click += (s, e) =>
@@ -196,24 +262,21 @@ class TrayContext : ApplicationContext
             if (Config.Hints)
                 Balloon("快捷键", Config.DisableHotkeys ? "已全部停用，只能用托盘菜单" : "已恢复全部快捷键");
         };
-        menu.Items.Add(noHotkeyItem);
-        menu.Items.Add(Item("设置…", "", (s, e) => OpenSettings()));
-        menu.Items.Add(new ToolStripSeparator());
+        Add("nohotkeys", "开关", noHotkeyItem);
 
-        // 5. 其它
-        menu.Items.Add(Item("打开历史文件夹", "", (s, e) =>
+        Add("settings", "开关", Item("设置…", "", (s, e) => OpenSettings()), true);
+        Add("menucfg", "开关", Item("菜单显示…", "", (s, e) => OpenMenuSettings()));
+
+        // 6. 其它
+        Add("histfolder", "其它", Item("打开历史文件夹", "", (s, e) =>
         {
             try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Config.HistoryDir + "\"") { UseShellExecute = true }); }
             catch (Exception) { }
         }));
-        menu.Items.Add(Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.4.5\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+        Add("about", "其它", Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
+            "SnipSpot for Windows 0.7.0\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Item("退出", "", (s, e) => Quit()));
-
-        menu.Opening += (s, e) => RefreshDynamic();
-        return menu;
+        Add("quit", "其它", Item("退出", "", (s, e) => Quit()), true);
     }
 
     void RefreshDynamic()
@@ -470,6 +533,15 @@ class TrayContext : ApplicationContext
         if (settings == null || settings.IsDisposed) settings = new SettingsForm();
         settings.Show();
         settings.Activate();
+    }
+
+    MenuSettingsForm menuSettings;
+
+    void OpenMenuSettings()
+    {
+        if (menuSettings == null || menuSettings.IsDisposed) menuSettings = new MenuSettingsForm();
+        menuSettings.Show();
+        menuSettings.Activate();
     }
 
     void Balloon(string title, string text)

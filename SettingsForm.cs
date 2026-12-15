@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.6.0 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.7.0 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -212,6 +212,15 @@ class SettingsForm : Form
             catch (Exception) { }
         };
         Controls.Add(btnFolder);
+
+        var btnMenu = new Button
+        {
+            Text = "菜单显示…",
+            Location = new Point(172, 556),
+            Size = new Size(110, 30)
+        };
+        btnMenu.Click += (s, e) => { using var f = new MenuSettingsForm(); f.ShowDialog(this); };
+        Controls.Add(btnMenu);
 
         var btnClose = new Button
         {
