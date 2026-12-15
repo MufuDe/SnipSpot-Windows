@@ -373,14 +373,17 @@ static class VideoExporter
     public static void ExportMp4(string src, string dest, double startSec, double endSec, double speed, int fps,
                                  Action<double> progress, Func<bool> cancelled, List<VideoTextLayer> textLayers = null,
                                  List<VideoZoomLayer> zoomLayers = null,
-                                 List<VideoMaskLayer> maskLayers = null)
+                                 List<VideoMaskLayer> maskLayers = null,
+                                 List<VideoFreezeLayer> freezeLayers = null)
     {
         using var reader = new VideoSource(src, videoOnly: speed != 1.0);
         long srcStart = (long)(startSec * 10_000_000);
         long srcEnd = (long)(endSec * 10_000_000);
         if (srcEnd <= srcStart) srcEnd = srcStart + 10_000_000;
 
-        double outSeconds = (srcEnd - srcStart) / 10_000_000.0 / speed;
+        // 定格会拉长输出：先算出"多出来多少秒"，总帧数要按它算
+        var freeze = new FreezeMap(freezeLayers, startSec, endSec);
+        double outSeconds = (srcEnd - srcStart) / 10_000_000.0 / speed + freeze.Extra;
         long totalFrames = Math.Max(1, (long)Math.Ceiling(outSeconds * fps));
         long frameDur = 10_000_000L / fps;
 
@@ -418,7 +421,8 @@ static class VideoExporter
                 currentTs = ts;
                 while (outIdx < totalFrames)
                 {
-                    double want = srcStart + outIdx * (double)frameDur * speed;
+                    // 输出时间 → 原片时间（定格段里停在原地）
+                    double want = (srcStart + freeze.SrcAt(outIdx * (double)frameDur / 10_000_000.0, startSec, speed) * 10_000_000.0);
                     if (want > ts) break;
                     Emit(current, ts, outIdx);
                     outIdx++;
@@ -442,11 +446,28 @@ static class VideoExporter
                 using var audio = new VideoSource(src);
                 if (audio.HasAudio)
                 {
+                    long silenceWritten = 0;   // 已经补过多少字节静音
                     while (audio.ReadAudio(out var pcm, out var ts))
                     {
                         if (cancelled != null && cancelled()) break;
                         if (ts < srcStart) continue;
                         if (ts >= srcEnd) break;
+
+                        // 定格段没有声音：按定格时间补静音，保证后面的声音不错位
+                        if (freeze.Any)
+                        {
+                            long need = (long)(freeze.SilenceBefore(ts / 10_000_000.0) * AudioCapture.SampleRate * AudioCapture.FrameBytes);
+                            if (need > silenceWritten)
+                            {
+                                long gap = need - silenceWritten;
+                                gap -= gap % 2;
+                                if (gap > 0)
+                                {
+                                    writer.WriteAudio(new byte[gap]);
+                                    silenceWritten += gap;
+                                }
+                            }
+                        }
                         writer.WriteAudio(pcm);
                     }
                 }
@@ -464,14 +485,16 @@ static class VideoExporter
     public static void ExportGif(string src, string dest, double startSec, double endSec, double speed,
                                  int gifFps, Action<double> progress, Func<bool> cancelled, List<VideoTextLayer> textLayers = null,
                                  List<VideoZoomLayer> zoomLayers = null,
-                                 List<VideoMaskLayer> maskLayers = null)
+                                 List<VideoMaskLayer> maskLayers = null,
+                                 List<VideoFreezeLayer> freezeLayers = null)
     {
         using var reader = new VideoSource(src, videoOnly: true);
         long srcStart = (long)(startSec * 10_000_000);
         long srcEnd = (long)(endSec * 10_000_000);
         if (srcEnd <= srcStart) srcEnd = srcStart + 1_000_000;
 
-        double outSeconds = (srcEnd - srcStart) / 10_000_000.0 / speed;
+        var freeze = new FreezeMap(freezeLayers, startSec, endSec);
+        double outSeconds = (srcEnd - srcStart) / 10_000_000.0 / speed + freeze.Extra;
         int maxFrames = 240;                       // 24 秒左右，防止 GIF 太大
         int total = Math.Min(maxFrames, Math.Max(1, (int)Math.Ceiling(outSeconds * gifFps)));
         long frameDur = 10_000_000L / gifFps;
@@ -505,7 +528,7 @@ static class VideoExporter
             currentTs = ts;
             while (idx < total)
             {
-                double want = srcStart + idx * (double)frameDur * speed;
+                double want = srcStart + freeze.SrcAt(idx * (double)frameDur / 10_000_000.0, startSec, speed) * 10_000_000.0;
                 if (want > ts) break;
                 frames.Add(Compose(current, ts));
                 idx++;
