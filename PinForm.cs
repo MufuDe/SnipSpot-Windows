@@ -1,6 +1,9 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+
 namespace SnipSpot;
 
-/// <summary>贴图窗口：置顶、可拖动、滚轮缩放、右键菜单</summary>
+/// <summary>贴图窗口：置顶、可拖动、滚轮缩放、可选阴影、右键菜单</summary>
 class PinForm : Form
 {
     public static readonly List<PinForm> All = new List<PinForm>();
@@ -9,11 +12,16 @@ class PinForm : Form
     public static int CurrentGroup = 0;
     public int Group = 0;
 
+    /// <summary>阴影留白：窗口比图片四周各多这么多，用来画柔和阴影</summary>
+    const int ShadowPad = 26;
+
     Bitmap img;
     float zoom = 1f;
     Point dragFrom;
     bool dragging;
     bool hiddenAll;
+    /// <summary>null = 跟随全局设置；true/false = 这张单独指定</summary>
+    bool? shadowOverride;
 
     public static PinForm Create(Bitmap bmp, Point screenPos, float zoom = 1f)
     {
@@ -31,31 +39,99 @@ class PinForm : Form
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = false;
-        DoubleBuffered = true;
-        BackColor = Color.Black;
+        DoubleBuffered = false;
+        BackColor = Color.Fuchsia;   // 分层窗口下不可见，只为了不闪白
         KeyPreview = true;
-        Location = pos;
         Group = CurrentGroup;
-        ApplyZoom();
+        LayoutNow();
+        Location = new Point(pos.X - Pad, pos.Y - Pad);
         All.Add(this);
     }
 
-    void ApplyZoom()
+    // ---------- 分层窗口 ----------
+
+    protected override CreateParams CreateParams
     {
-        var size = new Size(Math.Max(8, (int)(img.Width * zoom)), Math.Max(8, (int)(img.Height * zoom)));
-        ClientSize = size;
-        Invalidate();
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= 0x00080000;   // WS_EX_LAYERED
+            return cp;
+        }
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void OnHandleCreated(EventArgs e)
     {
-        var g = e.Graphics;
-        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
-        g.DrawImage(img, ClientRectangle);
-        using var pen = new Pen(Color.FromArgb(60, 0, 0, 0), 1f);
-        g.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        base.OnHandleCreated(e);
+        Render();
     }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        Render();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+    protected override void OnPaint(PaintEventArgs e) { }
+
+    bool Shadow => shadowOverride ?? Config.PinShadow;
+    int Pad => Shadow ? ShadowPad : 1;
+    /// <summary>图片左上角的屏幕坐标</summary>
+    Point ImageTopLeft => new Point(Location.X + Pad, Location.Y + Pad);
+
+    Size ImageSize => new Size(Math.Max(8, (int)(img.Width * zoom)), Math.Max(8, (int)(img.Height * zoom)));
+
+    void LayoutNow()
+    {
+        var size = ImageSize;
+        ClientSize = new Size(size.Width + Pad * 2, size.Height + Pad * 2);
+        Render();
+    }
+
+    void Render()
+    {
+        if (!IsHandleCreated) return;
+        int w = ClientSize.Width, h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+
+        using var surface = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(surface))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+
+            var rect = new Rectangle(Pad, Pad, w - Pad * 2, h - Pad * 2);
+            if (Shadow) DrawShadow(g, rect);
+
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(img, rect);
+
+            // 直角描边（不做圆角）
+            using var pen = new Pen(Color.FromArgb(46, 0, 0, 0), 1f);
+            g.DrawRectangle(pen, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
+        }
+        Native.UpdateLayered(Handle, surface, Location);
+    }
+
+    /// <summary>在图片外侧画一圈渐变阴影（下偏移一点，像被光照着）</summary>
+    static void DrawShadow(Graphics g, Rectangle rect)
+    {
+        const int dy = 6;
+        var baseRect = new Rectangle(rect.X, rect.Y + dy, rect.Width, rect.Height);
+        for (int i = ShadowPad; i >= 1; i--)
+        {
+            double t = 1.0 - i / (double)ShadowPad;
+            int alpha = (int)(70 * Math.Pow(t, 2.6));
+            if (alpha <= 0) continue;
+            using var pen = new Pen(Color.FromArgb(alpha, 0, 0, 0), 2f);
+            var outer = Rectangle.Inflate(baseRect, i, i);
+            g.DrawRectangle(pen, outer.X, outer.Y, outer.Width - 1, outer.Height - 1);
+        }
+    }
+
+    // ---------- 交互 ----------
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -78,6 +154,7 @@ class PinForm : Form
         {
             var now = Cursor.Position;
             Location = new Point(Location.X + now.X - dragFrom.X, Location.Y + now.Y - dragFrom.Y);
+            Render();
             dragFrom = now;
         }
     }
@@ -92,15 +169,20 @@ class PinForm : Form
     {
         base.OnMouseWheel(e);
         var cursor = Cursor.Position;
-        var rel = new PointF((cursor.X - Location.X) / (float)Math.Max(1, ClientSize.Width),
-                            (cursor.Y - Location.Y) / (float)Math.Max(1, ClientSize.Height));
-        float next = zoom * (e.Delta > 0 ? 1.1f : 0.9f);
-        zoom = Math.Max(0.1f, Math.Min(8f, next));
-        ApplyZoom();
-        // 以鼠标不动为准重算左上角
-        var newPos = new Point((int)(cursor.X - rel.X * ClientSize.Width),
-                               (int)(cursor.Y - rel.Y * ClientSize.Height));
-        Location = newPos;
+        var topLeft = ImageTopLeft;
+        var size = ImageSize;
+
+        var relX = (cursor.X - topLeft.X) / (float)Math.Max(1, size.Width);
+        var relY = (cursor.Y - topLeft.Y) / (float)Math.Max(1, size.Height);
+
+        zoom = Math.Max(0.1f, Math.Min(8f, zoom * (e.Delta > 0 ? 1.1f : 0.9f)));
+        LayoutNow();
+
+        var next = ImageSize;
+        // 让鼠标下的那个点保持不动
+        Location = new Point((int)(cursor.X - relX * next.Width) - Pad,
+                             (int)(cursor.Y - relY * next.Height) - Pad);
+        Render();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -109,12 +191,46 @@ class PinForm : Form
         if (e.KeyCode == Keys.Escape) Close();
     }
 
+    /// <summary>全局阴影开关变了：没单独指定过的贴图跟着变，位置不动</summary>
+    public static void RefreshGlobalShadow()
+    {
+        foreach (var p in All)
+        {
+            if (p.shadowOverride != null || p.IsDisposed) continue;
+            var anchor = p.ImageTopLeft;
+            p.LayoutNow();
+            p.Location = new Point(anchor.X - p.Pad, anchor.Y - p.Pad);
+            p.Render();
+        }
+    }
+
+    void SetShadow(bool? value)
+    {
+        var anchor = ImageTopLeft;
+        shadowOverride = value;
+        LayoutNow();
+        Location = new Point(anchor.X - Pad, anchor.Y - Pad);
+        Render();
+    }
+
     void ShowMenu(Point at)
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("复制", null, (s, e) => Native.SetClipboardImage(img));
         menu.Items.Add("保存…", null, (s, e) => SaveAs());
-        menu.Items.Add("贴图带阴影", null, (s, e) => { Config.PinShadow = !Config.PinShadow; Config.Save(); });
+        menu.Items.Add(new ToolStripSeparator());
+
+        var shadow = new ToolStripMenuItem("这张贴图显示阴影") { Checked = Shadow };
+        shadow.Click += (s, e) => SetShadow(!Shadow);
+        menu.Items.Add(shadow);
+
+        var follow = new ToolStripMenuItem("跟随全局设置（" + (Config.PinShadow ? "显示" : "不显示") + "）")
+        {
+            Checked = shadowOverride == null
+        };
+        follow.Click += (s, e) => SetShadow(null);
+        menu.Items.Add(follow);
+
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("关闭（Esc）", null, (s, e) => Close());
         menu.Show(this, at);
@@ -128,7 +244,7 @@ class PinForm : Form
             FileName = "SnipSpot-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png",
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
         };
-        if (dlg.ShowDialog() == DialogResult.OK) img.Save(dlg.FileName, System.Drawing.Imaging.ImageFormat.Png);
+        if (dlg.ShowDialog() == DialogResult.OK) img.Save(dlg.FileName, ImageFormat.Png);
     }
 
     protected override void OnClosed(EventArgs e)
