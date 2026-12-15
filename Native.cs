@@ -99,6 +99,67 @@ static class Native
         }
     }
 
+
+    // ---------- 找鼠标下面的那个窗口 ----------
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RECT { public int Left, Top, Right, Bottom; }
+
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT r, int size);
+
+    const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    const int DWMWA_CLOAKED = 14;
+
+    static Rectangle RealRect(IntPtr hWnd)
+    {
+        var r = new RECT();
+        // 优先用 DWM 的可见边框，避开 Win10 那圈看不见的 7px 阴影
+        if (DwmGetWindowAttribute(hWnd, DWMWA_EXTENDED_FRAME_BOUNDS, out r, Marshal.SizeOf<RECT>()) != 0)
+        {
+            if (!GetWindowRect(hWnd, out r)) return Rectangle.Empty;
+        }
+        return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+    }
+
+    /// <summary>鼠标位置下最上层的普通窗口矩形（屏幕坐标）；找不到返回 Empty</summary>
+    public static Rectangle WindowRectAt(Point pt)
+    {
+        var found = Rectangle.Empty;
+        long myPid = Environment.ProcessId;
+        try
+        {
+            EnumWindows((h, l) =>
+            {
+                if (!IsWindowVisible(h) || IsIconic(h)) return true;
+                GetWindowThreadProcessId(h, out var pid);
+                if (pid == (uint)myPid) return true;
+
+                int cloaked = 0;
+                if (DwmGetWindowAttribute(h, DWMWA_CLOAKED, out var c, sizeof(int)) == 0)
+                {
+                    cloaked = c.Left;
+                    if (cloaked != 0) return true;
+                }
+
+                var r = RealRect(h);
+                if (r.Width < 40 || r.Height < 40) return true;
+                if (!r.Contains(pt)) return true;
+
+                found = r;
+                return false;   // EnumWindows 按 z 序从上到下，第一个命中就是最上层
+            }, IntPtr.Zero);
+        }
+        catch (Exception) { }
+        return found;
+    }
+
     /// <summary>剪贴板偶尔被别的程序占着，重试几次</summary>
     public static bool SetClipboardImage(Bitmap bmp)
     {

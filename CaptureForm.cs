@@ -56,6 +56,12 @@ class CaptureForm : Form
     bool cursorValid;
     bool loupeOn = true;            // 按住 Alt 临时关掉
 
+    // 悬停识别：窗口 / 整屏 / 自由框选 三种模式（Tab 切换）
+    public enum HoverMode { Window, Display, Free }
+    HoverMode hoverMode = HoverMode.Window;
+    Rectangle hoverRect = Rectangle.Empty;
+    bool pendingPick;
+
     // 标注选中 / 拖动
     int selectedAnn = -1;
     bool movingAnn;
@@ -96,6 +102,7 @@ class CaptureForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (selecting) UpdateHover(PointToClient(Cursor.Position));
         if (!selecting && sel.Width > 1)
         {
             LayoutToolbar();
@@ -121,14 +128,15 @@ class CaptureForm : Form
 
         if (selecting)
         {
+            var preview = hoverRect.IsEmpty ? sel : hoverRect;
             using (var dim = new SolidBrush(Color.FromArgb(95, 0, 0, 0)))
                 g.FillRectangle(dim, ClientRectangle);
-            if (sel.Width > 1 && sel.Height > 1)
+            if (preview.Width > 1 && preview.Height > 1)
             {
-                g.DrawImage(shot, sel, sel, GraphicsUnit.Pixel);
+                g.DrawImage(shot, preview, preview, GraphicsUnit.Pixel);
                 using var pen = new Pen(Color.FromArgb(0, 150, 255), 1.5f);
-                g.DrawRectangle(pen, sel);
-                DrawSizeChip(g, sel);
+                g.DrawRectangle(pen, preview);
+                DrawSizeChip(g, preview);
             }
             DrawHint(g);
             DrawLoupe(g);
@@ -162,7 +170,11 @@ class CaptureForm : Form
 
     void DrawHint(Graphics g)
     {
-        var text = "拖动框选区域 · Esc 取消 · 松开后进入标注";
+        var text = hoverMode == HoverMode.Window
+            ? "悬停选中窗口，单击即截 · 按住拖动可自由框选 · Tab 切换模式 · Esc 取消"
+            : hoverMode == HoverMode.Display
+                ? "单击截整个屏幕 · 按住拖动可自由框选 · Tab 切换模式 · Esc 取消"
+                : "拖动框选区域 · Tab 切到窗口识别 · Esc 取消 · 松开后进入标注";
         using var font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
         var size = g.MeasureString(text, font);
         var r = new RectangleF((Width - size.Width) / 2f - 12, 28, size.Width + 24, size.Height + 10);
@@ -555,6 +567,12 @@ class CaptureForm : Form
 
         if (selecting)
         {
+            if (!hoverRect.IsEmpty && hoverMode != HoverMode.Free)
+            {
+                pendingPick = true;      // 先不框，松手时若没拖动就截这个窗口
+                dragStart = p;
+                return;
+            }
             dragStart = p;
             sel = new Rectangle(p, Size.Empty);
             draggingSel = true;
@@ -643,12 +661,27 @@ class CaptureForm : Form
         cursorPos = p;
         cursorValid = true;
 
+        if (pendingPick)
+        {
+            if (Math.Abs(p.X - dragStart.X) > 4 || Math.Abs(p.Y - dragStart.Y) > 4)
+            {
+                pendingPick = false;
+                hoverRect = Rectangle.Empty;
+                draggingSel = true;
+                sel = Renderer.Norm(dragStart, p);
+                Invalidate();
+            }
+            return;
+        }
+
         if (draggingSel)
         {
             sel = Renderer.Norm(dragStart, p);
             Invalidate();
             return;
         }
+
+        if (selecting) UpdateHover(p);
 
         if (handle >= 0)
         {
@@ -837,6 +870,23 @@ class CaptureForm : Form
         base.OnMouseUp(e);
         var p = e.Location;
 
+        if (pendingPick)
+        {
+            pendingPick = false;
+            if (!hoverRect.IsEmpty)
+            {
+                sel = hoverRect;
+                hoverRect = Rectangle.Empty;
+                selecting = false;
+                SaveLastRegion();
+                bool autoCopyPick = Config.DirectCopy || OneShotCopy;
+                OneShotCopy = false;
+                if (autoCopyPick) { DoCopy(); return; }
+                NavigateToEditing();
+                return;
+            }
+        }
+
         if (draggingSel)
         {
             draggingSel = false;
@@ -871,6 +921,52 @@ class CaptureForm : Form
             if (!tiny) anns.Add(d);
             Invalidate();
         }
+    }
+
+    void UpdateHover(Point p)
+    {
+        if (hoverMode == HoverMode.Free)
+        {
+            if (!hoverRect.IsEmpty) { hoverRect = Rectangle.Empty; Invalidate(); }
+            return;
+        }
+
+        Rectangle r;
+        if (hoverMode == HoverMode.Display)
+        {
+            r = ClientRectangle;
+        }
+        else
+        {
+            var abs = new Point(screen.Bounds.Left + p.X, screen.Bounds.Top + p.Y);
+            var win = Native.WindowRectAt(abs);
+            if (win.IsEmpty)
+            {
+                if (!hoverRect.IsEmpty) { hoverRect = Rectangle.Empty; Invalidate(); }
+                return;
+            }
+            r = new Rectangle(win.X - screen.Bounds.Left, win.Y - screen.Bounds.Top, win.Width, win.Height);
+            r.Intersect(ClientRectangle);
+        }
+
+        if (r != hoverRect)
+        {
+            hoverRect = r;
+            Invalidate();
+        }
+    }
+
+    void CycleHoverMode()
+    {
+        hoverMode = hoverMode switch
+        {
+            HoverMode.Window => HoverMode.Display,
+            HoverMode.Display => HoverMode.Free,
+            _ => HoverMode.Window
+        };
+        hoverRect = Rectangle.Empty;
+        UpdateHover(PointToClient(Cursor.Position));
+        Invalidate();
     }
 
     void NavigateToEditing()
@@ -1016,6 +1112,12 @@ class CaptureForm : Form
                 sel = Rectangle.Empty;
                 Invalidate();
             }
+            return;
+        }
+        if (e.KeyCode == Keys.Tab && selecting)
+        {
+            CycleHoverMode();
+            e.SuppressKeyPress = true;
             return;
         }
         if (e.KeyCode == Keys.Space)
