@@ -9,6 +9,8 @@ class CaptureForm : Form
     public static Action<string> Toast;
     /// <summary>「截屏并自动复制」用的单次开关，用完复位</summary>
     public static bool OneShotCopy;
+    /// <summary>设置后：框完不进编辑，直接把图交出去（OCR 用）</summary>
+    public static Action<Bitmap, Rectangle> OnCommit;
     /// <summary>「捕获上次区域」用：预先框好这块（屏幕绝对坐标），跳过框选</summary>
     public static Rectangle PresetAbsolute = Rectangle.Empty;
 
@@ -114,6 +116,7 @@ class CaptureForm : Form
     protected override void OnClosed(EventArgs e)
     {
         Open.Remove(this);
+        if (Open.Count == 0) OnCommit = null;
         base.OnClosed(e);
     }
 
@@ -969,8 +972,33 @@ class CaptureForm : Form
         Invalidate();
     }
 
+    /// <summary>一次拉起所有屏幕的覆盖层（托盘和 OCR 共用）</summary>
+    public static void BeginOnAllScreens()
+    {
+        var forms = new List<CaptureForm>();
+        foreach (var sc in Screen.AllScreens)
+        {
+            var f = new CaptureForm(sc);
+            f.Show();
+            forms.Add(f);
+        }
+        var cursor = Cursor.Position;
+        var target = forms.FirstOrDefault(f => f.Bounds.Contains(cursor)) ?? forms.FirstOrDefault();
+        target?.Activate();
+        target?.Focus();
+    }
+
     void NavigateToEditing()
     {
+        if (OnCommit != null)
+        {
+            var handler = OnCommit;
+            OnCommit = null;
+            var bmp = BuildBitmap();
+            CloseAll();
+            handler(bmp, ScreenRegion);
+            return;
+        }
         modeEditing = true;
         LayoutToolbar();
         Focus();

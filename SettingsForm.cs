@@ -140,7 +140,7 @@ class SettingsForm : Form
         };
         hotkeyBox.Controls.Add(new Label
         {
-            Text = "F1              截屏\nCtrl + F1       截屏并自动复制\nAlt + F1        捕获上次区域\nF3              贴图（剪贴板）\nShift + F3      隐藏 / 显示所有贴图\nCtrl + F3       切换到另一贴图组\nCtrl+Shift+S    滚动截屏\nCtrl+Shift+P    四点透视校正",
+            Text = "F1              截屏\nCtrl + F1       截屏并自动复制\nAlt + F1        捕获上次区域\nF3              贴图（剪贴板）\nShift + F3      隐藏 / 显示所有贴图\nCtrl + F3       切换到另一贴图组\nCtrl+Shift+S    滚动截屏\nCtrl+Shift+P    四点透视校正\nCtrl+Shift+T    识别文字与二维码",
             Location = new Point(12, 20),
             AutoSize = true,
             Font = new Font("Consolas", 9.5f)

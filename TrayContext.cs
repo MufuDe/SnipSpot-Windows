@@ -22,6 +22,7 @@ class TrayContext : ApplicationContext
     const int HK_LastRegion = 6;
     const int HK_PinToggle = 7;
     const int HK_PinGroup = 8;
+    const int HK_Ocr = 9;
 
     public TrayContext()
     {
@@ -72,6 +73,7 @@ class TrayContext : ApplicationContext
         // 2. 滚动与校正
         menu.Items.Add(Item("滚动截屏…", "Ctrl+Shift+S", (s, e) => StartScroll()));
         menu.Items.Add(Item("四点透视校正…", "Ctrl+Shift+P", (s, e) => StartPerspective()));
+        menu.Items.Add(Item("识别文字与二维码…", "Ctrl+Shift+T", (s, e) => StartOcr()));
         menu.Items.Add(new ToolStripSeparator());
 
         // 3. 贴图
@@ -249,6 +251,7 @@ class TrayContext : ApplicationContext
         if (!hotKeys.Register(HK_PinGroup, Native.MOD_CONTROL, Keys.F3)) fails.Add("Ctrl+F3");
         if (!hotKeys.Register(HK_Perspective, Native.MOD_CONTROL | Native.MOD_SHIFT, Keys.P)) fails.Add("Ctrl+Shift+P");
         if (!hotKeys.Register(HK_Scroll, Native.MOD_CONTROL | Native.MOD_SHIFT, Keys.S)) fails.Add("Ctrl+Shift+S");
+        if (!hotKeys.Register(HK_Ocr, Native.MOD_CONTROL | Native.MOD_SHIFT, Keys.T)) fails.Add("Ctrl+Shift+T");
         if (fails.Count > 0)
             Balloon("部分快捷键被占用", "注册失败：" + string.Join(" / ", fails) + "，可以继续用托盘菜单");
     }
@@ -265,6 +268,7 @@ class TrayContext : ApplicationContext
             case HK_PinGroup: PinForm.SwitchGroup(); RefreshDynamic(); break;
             case HK_Perspective: StartPerspective(); break;
             case HK_Scroll: StartScroll(); break;
+            case HK_Ocr: StartOcr(); break;
         }
     }
 
@@ -274,6 +278,7 @@ class TrayContext : ApplicationContext
     {
         if (CaptureForm.Open.Count > 0) return;
         CaptureForm.PresetAbsolute = Rectangle.Empty;
+        CaptureForm.OnCommit = null;
         CaptureForm.OneShotCopy = copy;
         CaptureForm.Toast = msg => { if (Config.Hints) Balloon("SnipSpot", msg); };
 
@@ -307,6 +312,7 @@ class TrayContext : ApplicationContext
             return;
         }
         CaptureForm.PresetAbsolute = Config.LastRegion;
+        CaptureForm.OnCommit = null;
         CaptureForm.OneShotCopy = false;
         CaptureForm.Toast = msg => { if (Config.Hints) Balloon("SnipSpot", msg); };
 
@@ -322,6 +328,13 @@ class TrayContext : ApplicationContext
         f.Show();
         f.Activate();
         f.Focus();
+    }
+
+    void StartOcr()
+    {
+        if (CaptureForm.Open.Count > 0) return;
+        try { OcrTool.Start(); }
+        catch (Exception ex) { Balloon("识别失败", ex.Message); }
     }
 
     void StartPerspective()
