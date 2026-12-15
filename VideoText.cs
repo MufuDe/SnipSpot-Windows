@@ -78,6 +78,27 @@ sealed class VideoZoomLayer
     }
 }
 
+/// <summary>遮挡（隐私打码）层：盖住一块矩形区域，可以是纯色块或马赛克</summary>
+sealed class VideoMaskLayer
+{
+    /// <summary>归一化矩形（左上原点）：X/Y 是左上角，W/H 是宽高</summary>
+    public double X = 0.25, Y = 0.30, W = 0.50, H = 0.40;
+    /// <summary>true = 马赛克，false = 纯色块</summary>
+    public bool Pixelate = false;
+    public double Opacity = 0.92;
+    /// <summary>马赛克块边长（像素），越大越糊</summary>
+    public int Block = 16;
+    public double StartSec = 0, EndSec = 1e9;
+
+    public bool VisibleAt(double t) => t >= StartSec && t <= EndSec;
+
+    public string Describe(double total)
+    {
+        var tail = EndSec >= total ? total : EndSec;
+        return (Pixelate ? "马赛克" : "纯色") + "   " + StartSec.ToString("0.0") + "s–" + tail.ToString("0.0") + "s";
+    }
+}
+
 static class VideoTextRenderer
 {
     const string Family = "Microsoft YaHei UI";
@@ -154,6 +175,71 @@ static class VideoTextRenderer
         g.DrawString(l.Text, font, brush, x, y, StringFormat.GenericTypographic);
     }
 
+    /// <summary>画遮挡块：纯色或马赛克，圆角 8px</summary>
+    public static void DrawMask(Graphics g, Bitmap bmp, VideoMaskLayer l)
+    {
+        var rect = MaskRect(bmp, l);
+        if (rect.Width < 2 || rect.Height < 2) return;
+
+        if (l.Pixelate)
+        {
+            int block = Math.Max(2, l.Block);
+            int sw = Math.Max(1, rect.Width / block);
+            int sh = Math.Max(1, rect.Height / block);
+            using var small = new Bitmap(sw, sh, PixelFormat.Format32bppArgb);
+            using (var sg = Graphics.FromImage(small))
+            {
+                sg.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                sg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                sg.DrawImage(bmp, new Rectangle(0, 0, sw, sh), rect, GraphicsUnit.Pixel);
+            }
+
+            // 用圆角路径裁剪，边缘才和纯色块一样干净
+            var state = g.Save();
+            using (var path = RoundedRect(rect, 8))
+            {
+                g.SetClip(path);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(small, rect);
+            }
+            g.Restore(state);
+        }
+        else
+        {
+            int alpha = (int)Math.Round(Math.Clamp(l.Opacity, 0.1, 1.0) * 255);
+            using var brush = new SolidBrush(Color.FromArgb(alpha, 10, 10, 12));
+            using var path = RoundedRect(rect, 8);
+            g.FillPath(brush, path);
+        }
+    }
+
+    static Rectangle MaskRect(Bitmap bmp, VideoMaskLayer l)
+    {
+        double x = Math.Clamp(Math.Min(l.X, l.X + l.W), 0, 1) * bmp.Width;
+        double y = Math.Clamp(Math.Min(l.Y, l.Y + l.H), 0, 1) * bmp.Height;
+        double w = Math.Abs(l.W) * bmp.Width;
+        double h = Math.Abs(l.H) * bmp.Height;
+        w = Math.Min(w, bmp.Width - x);
+        h = Math.Min(h, bmp.Height - y);
+        return new Rectangle((int)Math.Round(x), (int)Math.Round(y),
+                             Math.Max(0, (int)Math.Round(w)), Math.Max(0, (int)Math.Round(h)));
+    }
+
+    static GraphicsPath RoundedRect(Rectangle r, int radius)
+    {
+        int rad = Math.Max(0, Math.Min(radius, Math.Min(r.Width, r.Height) / 2));
+        var path = new GraphicsPath();
+        if (rad == 0) { path.AddRectangle(r); return path; }
+        int d = rad * 2;
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
     /// <summary>取一张自上而下的 Bitmap（自下而上的 BGRA 源）</summary>
     public static Bitmap ToBitmap(byte[] bgraBottomUp, int w, int h)
     {
@@ -190,8 +276,11 @@ static class VideoTextRenderer
 /// <summary>把「放大 → 文字 → 水印」合成到一帧上。预览和导出都走这里，保证看到什么就是导出什么。</summary>
 static class VideoFx
 {
-    public static bool HasWork(List<VideoTextLayer> texts, List<VideoZoomLayer> zooms, double t)
+    public static bool HasWork(List<VideoTextLayer> texts, List<VideoZoomLayer> zooms, List<VideoMaskLayer> masks, double t)
     {
+        if (masks != null)
+            foreach (var m in masks)
+                if (m.VisibleAt(t)) return true;
         if (zooms != null)
             foreach (var z in zooms)
                 if (z.VisibleAt(t) && z.FactorAt(t) > 1.001) return true;
@@ -212,9 +301,10 @@ static class VideoFx
     }
 
     /// <summary>合成结果；什么都不用做时返回 null（调用方直接用原帧，省一次拷贝）</summary>
-    public static Bitmap Compose(Bitmap src, List<VideoTextLayer> texts, List<VideoZoomLayer> zooms, double t)
+    public static Bitmap Compose(Bitmap src, List<VideoTextLayer> texts, List<VideoZoomLayer> zooms,
+                                 List<VideoMaskLayer> masks, double t)
     {
-        if (!HasWork(texts, zooms, t)) return null;
+        if (!HasWork(texts, zooms, masks, t)) return null;
 
         Bitmap result = null;
         var z = ActiveZoom(zooms, t);
@@ -242,16 +332,26 @@ static class VideoFx
             g.DrawImageUnscaled(src, 0, 0);
         }
 
+        // 顺序：放大 → 遮挡 → 文字 → 水印（遮挡盖住原画面，但文字标签仍然清楚）
+        if (masks != null && masks.Count > 0)
+        {
+            using var g = Graphics.FromImage(result);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            foreach (var m in masks)
+                if (m.VisibleAt(t)) VideoTextRenderer.DrawMask(g, result, m);
+        }
+
         VideoTextRenderer.DrawOnto(result, texts, t);
         return result;
     }
 
     /// <summary>自下而上的 BGRA 帧 → 合成 → 再转回自下而上的 BGRA</summary>
-    public static byte[] Apply(byte[] bgra, int w, int h, List<VideoTextLayer> texts, List<VideoZoomLayer> zooms, double t)
+    public static byte[] Apply(byte[] bgra, int w, int h, List<VideoTextLayer> texts, List<VideoZoomLayer> zooms,
+                               List<VideoMaskLayer> masks, double t)
     {
-        if (!HasWork(texts, zooms, t)) return bgra;
+        if (!HasWork(texts, zooms, masks, t)) return bgra;
         using var src = VideoTextRenderer.ToBitmap(bgra, w, h);
-        using var composed = Compose(src, texts, zooms, t);
+        using var composed = Compose(src, texts, zooms, masks, t);
         return VideoTextRenderer.ToBgra(composed);
     }
 }
