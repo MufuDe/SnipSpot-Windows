@@ -479,44 +479,129 @@ class CaptureForm : Form
         }
     }
 
+    static readonly string[] ToolNames = { "矩形", "椭圆", "箭头", "画笔", "文字", "马赛克", "序号" };
+
+    static string ActionName(int a) => a switch
+    {
+        20 => "撤销  Ctrl+Z",
+        21 => "复制  Ctrl+C",
+        22 => "保存  Ctrl+S",
+        23 => "贴图  Ctrl+T",
+        24 => "关闭  Esc",
+        _ => ""
+    };
+
+    static GraphicsPath Round(RectangleF r, float radius)
+    {
+        var path = new GraphicsPath();
+        float d = radius * 2;
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    // macOS 风格：圆角气泡条 + 蓝色高亮 + 圆形色点
+    static readonly Color BarBg = Color.FromArgb(242, 33, 34, 38);
+    static readonly Color BarBorder = Color.FromArgb(38, 255, 255, 255);
+    static readonly Color Accent = Color.FromArgb(10, 132, 255);
+    static readonly Color IconFg = Color.FromArgb(232, 232, 235);
+
     void DrawToolbar(Graphics g)
     {
         if (toolbarItems.Count == 0) LayoutToolbar();
-        using (var bg = new SolidBrush(Color.FromArgb(235, 28, 28, 30)))
-            g.FillRectangle(bg, toolbarRect);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        // 柔和投影（mac 上 NSWindow 自带，这里手画）
+        for (int i = 4; i >= 1; i--)
+        {
+            var sr = new RectangleF(toolbarRect.X - i, toolbarRect.Y - i + 2, toolbarRect.Width + i * 2, toolbarRect.Height + i * 2);
+            using var sp = Round(sr, 10f + i);
+            using var sb = new SolidBrush(Color.FromArgb(9, 0, 0, 0));
+            g.FillPath(sb, sp);
+        }
+        using (var path = Round(new RectangleF(toolbarRect.X, toolbarRect.Y, toolbarRect.Width, toolbarRect.Height), 10f))
+        using (var bg = new SolidBrush(BarBg))
+            g.FillPath(bg, path);
+        using (var path = Round(new RectangleF(toolbarRect.X + 0.5f, toolbarRect.Y + 0.5f, toolbarRect.Width - 1, toolbarRect.Height - 1), 10f))
+        using (var pen = new Pen(BarBorder, 1f))
+            g.DrawPath(pen, path);
 
         foreach (var (rect, action) in toolbarItems)
         {
             if (action < 10)
             {
                 bool active = (int)tool == action;
+                var box = Rectangle.Inflate(rect, -2, -2);
                 if (active || hovered == action)
                 {
-                    using var hl = new SolidBrush(active ? Color.FromArgb(90, 0, 150, 255) : Color.FromArgb(45, 255, 255, 255));
-                    g.FillRectangle(hl, rect);
+                    using var path = Round(new RectangleF(box.X, box.Y, box.Width, box.Height), 7f);
+                    using var hl = new SolidBrush(active ? Accent : Color.FromArgb(32, 255, 255, 255));
+                    g.FillPath(hl, path);
                 }
-                DrawToolIcon(g, rect, (Tool)action, active ? Color.FromArgb(90, 190, 255) : Color.FromArgb(235, 235, 235));
+                DrawToolIcon(g, rect, (Tool)action, active ? Color.White : IconFg);
             }
             else if (action < 20)
             {
                 var c = Renderer.Palette[action - 10];
-                int pad = action - 10 == colorIndex ? 1 : 3;
-                var rr = Rectangle.Inflate(rect, -pad, -pad);
+                bool on = action - 10 == colorIndex;
+                var rr = Rectangle.Inflate(rect, on ? -1 : -3, on ? -1 : -3);
                 using var mix = new SolidBrush(c);
                 g.FillEllipse(mix, rr);
-                using var pen = new Pen(action - 10 == colorIndex ? Color.White : Color.FromArgb(110, 255, 255, 255), action - 10 == colorIndex ? 2f : 1f);
+                using var pen = new Pen(on ? Color.White : Color.FromArgb(90, 255, 255, 255), on ? 1.8f : 1f);
                 g.DrawEllipse(pen, rr);
             }
             else
             {
+                var box = Rectangle.Inflate(rect, -2, -2);
                 if (hovered == action)
                 {
-                    using var hl = new SolidBrush(Color.FromArgb(45, 255, 255, 255));
-                    g.FillRectangle(hl, rect);
+                    using var path = Round(new RectangleF(box.X, box.Y, box.Width, box.Height), 7f);
+                    using var hl = new SolidBrush(Color.FromArgb(32, 255, 255, 255));
+                    g.FillPath(hl, path);
                 }
                 DrawActionIcon(g, rect, action);
             }
         }
+        DrawTooltip(g);
+    }
+
+    /// <summary>悬停在某个按钮上时，上面弹一个中文名的小气泡</summary>
+    void DrawTooltip(Graphics g)
+    {
+        if (hovered < 0) return;
+        string text;
+        Rectangle anchor;
+        if (hovered < 10) { text = ToolNames[hovered]; anchor = FindRect(hovered); }
+        else if (hovered < 20) { text = "颜色 " + (hovered - 10 + 1); anchor = FindRect(hovered); }
+        else { text = ActionName(hovered); anchor = FindRect(hovered); }
+        if (string.IsNullOrEmpty(text) || anchor.IsEmpty) return;
+
+        using var font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
+        var size = g.MeasureString(text, font);
+        int w = (int)size.Width + 16, h = (int)size.Height + 8;
+        int x = anchor.X + anchor.Width / 2 - w / 2;
+        x = Math.Max(4, Math.Min(x, Width - w - 4));
+        int y = anchor.Y - h - 8;
+        if (y < 4) y = anchor.Bottom + 8;
+
+        var r = new Rectangle(x, y, w, h);
+        using (var path = Round(new RectangleF(r.X, r.Y, r.Width, r.Height), 6f))
+        using (var bg = new SolidBrush(Color.FromArgb(242, 22, 23, 27)))
+            g.FillPath(bg, path);
+        using (var path = Round(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), 6f))
+        using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255), 1f))
+            g.DrawPath(pen, path);
+        using var fg = new SolidBrush(Color.White);
+        g.DrawString(text, font, fg, r.X + 8, r.Y + 4);
+    }
+
+    Rectangle FindRect(int action)
+    {
+        foreach (var (rect, a) in toolbarItems) if (a == action) return rect;
+        return Rectangle.Empty;
     }
 
     static Pen IconPen(Color c, float w = 1.8f) => new Pen(c, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
@@ -594,8 +679,11 @@ class CaptureForm : Form
                 g.DrawLine(pen, r.Left + r.Width / 2, r.Top + r.Height - 8, r.Left + r.Width / 2, r.Bottom);
                 break;
             case 24: // 关闭
-                g.DrawLine(pen, r.Left, r.Top, r.Right, r.Bottom);
-                g.DrawLine(pen, r.Right, r.Top, r.Left, r.Bottom);
+                using (var red = IconPen(Color.FromArgb(255, 69, 58)))
+                {
+                    g.DrawLine(red, r.Left, r.Top, r.Right, r.Bottom);
+                    g.DrawLine(red, r.Right, r.Top, r.Left, r.Bottom);
+                }
                 break;
         }
     }
@@ -633,6 +721,28 @@ class CaptureForm : Form
         }
 
         if (textBox != null) CommitText();
+
+        // 隐藏操作栏：进入纯拖动状态——不能画标注、选不了工具；
+        // 选区里按住就整体挪，边上还能拉，点选区外面不响应（不破坏已有标注）
+        if (toolbarHidden)
+        {
+            if (sel.Contains(p) || MovePillRect().Contains(p))
+            {
+                movingSel = true;
+                moveFrom = p;
+                moveBase = sel;
+                Cursor = Cursors.SizeAll;
+                return;
+            }
+            int hh = HitHandle(p);
+            if (hh >= 0)
+            {
+                handle = hh;
+                handleBase = sel;
+                return;
+            }
+            return;
+        }
 
         if (e.Button == MouseButtons.Right && sizeChipRect.Contains(p)) { ShowChipMenu(p); return; }
 
@@ -795,6 +905,7 @@ class CaptureForm : Form
             (sizeWidthRect.Contains(p) || sizeHeightRect.Contains(p) || sizeLockRect.Contains(p)))
             Cursor = Cursors.Hand;
         else if (selecting) Cursor = Cursors.Cross;
+        else if (toolbarHidden) Cursor = sel.Contains(p) ? Cursors.SizeAll : Cursors.Default;
         else if (HitHandle(p) >= 0) Cursor = Cursors.SizeNWSE;
         else if (MovePillRect().Contains(p)) Cursor = Cursors.SizeAll;
         else if (sel.Contains(p)) Cursor = Cursors.Cross;
@@ -1256,7 +1367,7 @@ class CaptureForm : Form
         if (e.Control && e.KeyCode == Keys.Z) { if (anns.Count > 0) { anns.RemoveAt(anns.Count - 1); Invalidate(); } return; }
         if (e.KeyCode == Keys.Enter) { if (!selecting) DoCopy(); return; }
 
-        if (!selecting && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D7)
+        if (!selecting && !toolbarHidden && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D7)
         {
             tool = (Tool)(e.KeyCode - Keys.D1);
             Invalidate();
