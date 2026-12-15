@@ -44,11 +44,16 @@ class SettingsForm : Form
 
         var cbShadow = new CheckBox
         {
-            Text = "贴图带阴影（0.1 版先留位，实际不画）",
+            Text = "贴图默认带阴影（单张贴图右键可单独改）",
             Location = new Point(20, 118),
             AutoSize = true,
-            Checked = Config.PinShadow,
-            Enabled = false
+            Checked = Config.PinShadow
+        };
+        cbShadow.CheckedChanged += (s2, e2) =>
+        {
+            Config.PinShadow = cbShadow.Checked;
+            Config.Save();
+            PinForm.RefreshGlobalShadow();
         };
         Controls.Add(cbShadow);
 
