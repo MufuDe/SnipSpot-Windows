@@ -1,4 +1,4 @@
-SnipSpot for Windows 0.8.3
+SnipSpot for Windows 0.8.4
 作者：MufuDe   仓库：https://github.com/MufuDe/SnipSpot
 
 一、怎么开始用
