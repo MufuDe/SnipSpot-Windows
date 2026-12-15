@@ -45,7 +45,7 @@ class CaptureForm : Form
     Rectangle toolbarRect;
     readonly List<(Rectangle rect, int action)> toolbarItems = new List<(Rectangle, int)>();
     bool toolbarHidden;
-    Bitmap frozen;                 // 隐藏操作栏后冻结的"这张图"，拖动时整张跟着走
+    Bitmap frozen;                 // 冻结底图：第一条标注落下时锁住，之后屏幕新内容不再进来
     int hovered = -1;
 
     TextBox textBox;
@@ -214,16 +214,24 @@ class CaptureForm : Form
 
         var clip = g.Clip;
         g.SetClip(sel, CombineMode.Intersect);
-        if (frozen != null)
-        {
-            // 隐藏操作栏后：整块显示冻结的那张图，所以拖动时是"这张图"在动
-            g.DrawImage(frozen, sel);
-        }
-        else
         {
             var list = new List<Annotation>(anns);
             if (drafting != null) list.Add(drafting);
-            Renderer.Draw(g, list, shot, sel);
+            if (frozen != null)
+            {
+                // 有标注后底图就是这张冻结图：拖动时是"这张图"在动，屏幕新内容不再进来。
+                // 马赛克取样也换到冻结图上，所以把坐标系平移到选区原点再画。
+                g.DrawImage(frozen, sel);
+                var st = g.Save();
+                g.TranslateTransform(sel.X, sel.Y);
+                var shifted = Renderer.Shifted(list, -sel.X, -sel.Y);
+                Renderer.Draw(g, shifted, frozen, new Rectangle(0, 0, frozen.Width, frozen.Height));
+                g.Restore(st);
+            }
+            else
+            {
+                Renderer.Draw(g, list, shot, sel);
+            }
         }
         g.Clip = clip;
 
@@ -414,6 +422,7 @@ class CaptureForm : Form
 
     void DrawHandles(Graphics g)
     {
+        if (frozen != null) return;   // 底图锁住后不给把手（拉了会和标注错位）
         using var brush = new SolidBrush(Color.White);
         using var pen = new Pen(Color.FromArgb(0, 150, 255), 1.2f);
         for (int i = 0; i < 8; i++)
@@ -435,6 +444,8 @@ class CaptureForm : Form
 
     int HitHandle(Point p)
     {
+        // 底图锁住后框就是一整张图，拉伸会把图和标注拉错位，不再给边角手柄
+        if (frozen != null) return -1;
         for (int i = 0; i < 8; i++)
         {
             var c = HandleCenter(i);
@@ -463,26 +474,38 @@ class CaptureForm : Form
 
     // ---------- 工具栏 ----------
 
-    /// <summary>空格：收起/展开操作栏。已有标注时把选区内容冻结成一张图，之后拖动就是拖这张图；
-    /// 没有任何标注时不冻结，拖动就是重新框一块（和按空格之前一致）。</summary>
+    /// <summary>空格：收起/展开操作栏。底图一旦锁住（有标注）就不再换回屏幕内容；
+    /// 没标注时拖动就是重新框一块（和按空格之前一致）。</summary>
     void ToggleToolbar()
     {
         if (textBox != null) CommitText();
         if (drafting != null) { drafting = null; annotating = false; }
-        if (!toolbarHidden)
-        {
-            frozen?.Dispose();
-            frozen = null;
-            if (!selecting && sel.Width > 4 && sel.Height > 4 && anns.Count > 0) frozen = BuildBitmap();
-        }
-        else
-        {
-            frozen?.Dispose();
-            frozen = null;
-            LayoutToolbar();
-        }
+        if (toolbarHidden) LayoutToolbar();          // 展开：底图照旧锁着
+        else LockFrozen();                            // 收起时补一次（标注可能是在工具栏可见时画的）
         toolbarHidden = !toolbarHidden;
         Invalidate();
+    }
+
+    /// <summary>把当前选区画面（不含标注）锁成底图</summary>
+    void LockFrozen()
+    {
+        if (frozen != null || selecting || sel.Width < 5 || sel.Height < 5) return;
+        if (anns.Count == 0) return;
+        var bmp = new Bitmap(sel.Width, sel.Height);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(shot, new Rectangle(0, 0, bmp.Width, bmp.Height), sel, GraphicsUnit.Pixel);
+        }
+        frozen = bmp;
+    }
+
+    /// <summary>标注全撤掉就放掉底图，回到"拖动即重新框选"</summary>
+    void ReleaseFrozen()
+    {
+        if (anns.Count > 0) return;
+        frozen?.Dispose();
+        frozen = null;
     }
 
     void LayoutToolbar()
@@ -723,7 +746,7 @@ class CaptureForm : Form
                     selectedAnn = index;
                     break;
                 case 1:
-                    if (index >= 0 && index < anns.Count) anns.RemoveAt(index);
+                    if (index >= 0 && index < anns.Count) { anns.RemoveAt(index); ReleaseFrozen(); }
                     selectedAnn = -1;
                     break;
                 case 2: MoveLayer(index, +1); break;
@@ -1291,7 +1314,7 @@ class CaptureForm : Form
             annotating = false;
             bool tiny = d.Kind != Tool.Pen &&
                         Math.Abs(d.End.X - d.Start.X) < 4 && Math.Abs(d.End.Y - d.Start.Y) < 4;
-            if (!tiny) anns.Add(d);
+            if (!tiny) { anns.Add(d); LockFrozen(); }
             Invalidate();
         }
     }
@@ -1494,6 +1517,7 @@ class CaptureForm : Form
             Color = Renderer.Palette[colorIndex],
             Width = 1
         });
+        LockFrozen();
         Invalidate();
     }
 
@@ -1537,6 +1561,7 @@ class CaptureForm : Form
                 Color = Renderer.Palette[colorIndex],
                 Width = 3
             });
+            LockFrozen();
         }
         Focus();
         Invalidate();
@@ -1622,13 +1647,14 @@ class CaptureForm : Form
         {
             if (selectedAnn < anns.Count) anns.RemoveAt(selectedAnn);
             selectedAnn = -1;
+            ReleaseFrozen();
             Invalidate();
             return;
         }
         if (e.Control && e.KeyCode == Keys.C) { if (!selecting) DoCopy(); return; }
         if (e.Control && e.KeyCode == Keys.S) { if (!selecting) DoSave(); return; }
         if (e.Control && e.KeyCode == Keys.T) { if (!selecting) DoPin(); return; }
-        if (e.Control && e.KeyCode == Keys.Z) { if (anns.Count > 0) { anns.RemoveAt(anns.Count - 1); Invalidate(); } return; }
+        if (e.Control && e.KeyCode == Keys.Z) { if (anns.Count > 0) { anns.RemoveAt(anns.Count - 1); ReleaseFrozen(); Invalidate(); } return; }
         if (e.KeyCode == Keys.Enter) { if (!selecting) DoCopy(); return; }
 
         if (!selecting && e.KeyCode == Keys.L && !e.Control && !e.Alt)
@@ -1687,6 +1713,8 @@ class CaptureForm : Form
             {
                 fg.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 fg.DrawImage(frozen, new Rectangle(0, 0, fb.Width, fb.Height));
+                var fs = Renderer.Shifted(anns, -sel.X, -sel.Y);
+                Renderer.Draw(fg, fs, frozen, new Rectangle(0, 0, frozen.Width, frozen.Height));
             }
             return fb;
         }
