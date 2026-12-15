@@ -4,7 +4,7 @@ using System.Threading;
 
 namespace SnipSpot;
 
-/// <summary>录完之后的视频编辑窗：掐头去尾、倍速、导出 MP4 / GIF</summary>
+/// <summary>录完之后的视频编辑窗：预览 + 文字图层 + 掐头去尾 / 倍速 / 导出 MP4·GIF</summary>
 sealed class VideoEditorForm : Form
 {
     readonly string path;
@@ -12,8 +12,15 @@ sealed class VideoEditorForm : Form
     readonly NumericUpDown startBox, endBox;
     readonly ComboBox speedBox;
     readonly ProgressBar bar;
-    readonly Label status;
+    readonly Label status, timeLbl;
     readonly Button mp4Btn, gifBtn, closeBtn;
+    readonly PictureBox preview;
+    readonly TrackBar playhead;
+    readonly ListBox layerList;
+    readonly List<VideoTextLayer> layers = new List<VideoTextLayer>();
+    readonly System.Windows.Forms.Timer previewTimer;
+    int previewGeneration;
+    Bitmap previewBmp;
     volatile bool cancelling;
     bool busy;
 
@@ -27,7 +34,7 @@ sealed class VideoEditorForm : Form
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(30, 31, 35);
-        ClientSize = new Size(520, 268);
+        ClientSize = new Size(820, 500);
         KeyPreview = true;
         TopMost = true;
 
@@ -36,25 +43,97 @@ sealed class VideoEditorForm : Form
             Text = "原片 " + Fmt(this.duration) + "   ·   " + Path.GetFileName(path),
             ForeColor = Color.FromArgb(235, 235, 238),
             Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
-            Bounds = new Rectangle(20, 16, 480, 24)
+            Bounds = new Rectangle(20, 12, 780, 24)
         };
         Controls.Add(head);
 
-        Controls.Add(MakeLabel("起点", 20, 60));
-        startBox = MakeNum(this.duration, 0, 80);
-        startBox.ValueChanged += (s, e) => { if (startBox.Value > endBox.Value - 0.2m) endBox.Value = Math.Min((decimal)this.duration, startBox.Value + 0.2m); UpdateInfo(); };
+        // ---- 左：预览 ----
+        preview = new PictureBox
+        {
+            Bounds = new Rectangle(20, 42, 480, 270),
+            BackColor = Color.Black,
+            BorderStyle = BorderStyle.FixedSingle,
+            SizeMode = PictureBoxSizeMode.Zoom
+        };
+        Controls.Add(preview);
+
+        playhead = new TrackBar
+        {
+            Bounds = new Rectangle(18, 314, 484, 34),
+            Minimum = 0,
+            Maximum = Math.Max(1, (int)Math.Round(this.duration * 100)),
+            TickStyle = TickStyle.None
+        };
+        playhead.Scroll += (s, e) => { UpdateTimeLabel(); SchedulePreview(); };
+        Controls.Add(playhead);
+
+        timeLbl = new Label
+        {
+            Text = "0.0s",
+            ForeColor = Color.FromArgb(150, 152, 160),
+            Font = new Font("Microsoft YaHei UI", 8.5f),
+            Bounds = new Rectangle(20, 348, 480, 18)
+        };
+        Controls.Add(timeLbl);
+
+        // ---- 右：文字图层 ----
+        Controls.Add(new Label
+        {
+            Text = "文字图层（导出时烧进画面）",
+            ForeColor = Color.FromArgb(180, 182, 190),
+            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+            Bounds = new Rectangle(516, 42, 280, 20)
+        });
+
+        layerList = new ListBox
+        {
+            Bounds = new Rectangle(516, 66, 284, 200),
+            Font = new Font("Microsoft YaHei UI", 9f),
+            BackColor = Color.FromArgb(44, 46, 52),
+            ForeColor = Color.FromArgb(235, 235, 238),
+            BorderStyle = BorderStyle.None,
+            IntegralHeight = false
+        };
+        layerList.SelectedIndexChanged += (s, e) => SchedulePreview();
+        layerList.DoubleClick += (s, e) => EditLayer();
+        Controls.Add(layerList);
+
+        AddSmallButton("＋ 加文字", 516, 274, 92, AddLayer);
+        AddSmallButton("编辑", 612, 274, 92, EditLayer);
+        AddSmallButton("删除", 708, 274, 92, DeleteLayer);
+
+        Controls.Add(new Label
+        {
+            Text = "双击一条可以改文字 / 字号 / 颜色 / 出现时间\n拖动下面的播放头就能看到效果",
+            ForeColor = Color.FromArgb(130, 132, 140),
+            Font = new Font("Microsoft YaHei UI", 8.5f),
+            Bounds = new Rectangle(516, 312, 284, 44)
+        });
+
+        // ---- 下：区间 / 倍速 / 进度 ----
+        Controls.Add(MakeLabel("起点", 20, 372));
+        startBox = MakeNum(this.duration, 0, 80, 372);
+        startBox.ValueChanged += (s, e) =>
+        {
+            if (startBox.Value > endBox.Value - 0.2m) endBox.Value = Math.Min((decimal)this.duration, startBox.Value + 0.2m);
+            UpdateInfo();
+        };
         Controls.Add(startBox);
 
-        Controls.Add(MakeLabel("终点", 270, 60));
-        endBox = MakeNum(this.duration, (decimal)this.duration, 330);
-        endBox.ValueChanged += (s, e) => { if (endBox.Value < startBox.Value + 0.2m) startBox.Value = Math.Max(0, endBox.Value - 0.2m); UpdateInfo(); };
+        Controls.Add(MakeLabel("终点", 210, 372));
+        endBox = MakeNum(this.duration, (decimal)this.duration, 270, 372);
+        endBox.ValueChanged += (s, e) =>
+        {
+            if (endBox.Value < startBox.Value + 0.2m) startBox.Value = Math.Max(0, endBox.Value - 0.2m);
+            UpdateInfo();
+        };
         Controls.Add(endBox);
 
-        Controls.Add(MakeLabel("倍速", 20, 100));
+        Controls.Add(MakeLabel("倍速", 400, 372));
         speedBox = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Bounds = new Rectangle(80, 98, 110, 28),
+            Bounds = new Rectangle(460, 370, 100, 28),
             Font = new Font("Microsoft YaHei UI", 9f),
             BackColor = Color.FromArgb(48, 50, 56),
             ForeColor = Color.FromArgb(235, 235, 238)
@@ -64,38 +143,60 @@ sealed class VideoEditorForm : Form
         speedBox.SelectedIndexChanged += (s, e) => UpdateInfo();
         Controls.Add(speedBox);
 
-        var tip = new Label
-        {
-            Text = "倍速导出不带声音（避免变调、音画对不上）",
-            ForeColor = Color.FromArgb(150, 152, 160),
-            Font = new Font("Microsoft YaHei UI", 8.5f),
-            Bounds = new Rectangle(200, 102, 300, 20)
-        };
-        Controls.Add(tip);
-
         status = new Label
         {
-            Text = "导出后自动打开所在文件夹",
+            Text = "",
             ForeColor = Color.FromArgb(150, 152, 160),
             Font = new Font("Microsoft YaHei UI", 9f),
-            Bounds = new Rectangle(20, 168, 480, 20)
+            Bounds = new Rectangle(20, 406, 780, 20)
         };
         Controls.Add(status);
 
-        bar = new ProgressBar { Bounds = new Rectangle(20, 192, 480, 10), Minimum = 0, Maximum = 100 };
+        bar = new ProgressBar { Bounds = new Rectangle(20, 430, 780, 10), Minimum = 0, Maximum = 100 };
         Controls.Add(bar);
 
-        mp4Btn = MakeButton("导出 MP4", 20, Color.FromArgb(10, 132, 255), 108, ExportMp4);
-        gifBtn = MakeButton("导出 GIF", 136, Color.FromArgb(62, 64, 70), 108, ExportGif);
-        closeBtn = MakeButton("关闭", 396, Color.FromArgb(62, 64, 70), 104, () => { });
+        mp4Btn = MakeButton("导出 MP4", 20, Color.FromArgb(10, 132, 255), 110, ExportMp4);
+        gifBtn = MakeButton("导出 GIF", 140, Color.FromArgb(62, 64, 70), 110, ExportGif);
+        closeBtn = MakeButton("关闭", 696, Color.FromArgb(62, 64, 70), 104, () => { });
         closeBtn.Click += (s, e) =>
         {
             if (busy) { cancelling = true; status.Text = "正在取消…"; return; }
             Close();
         };
 
+        previewTimer = new System.Windows.Forms.Timer { Interval = 120 };
+        previewTimer.Tick += (s, e) => { previewTimer.Stop(); RenderPreview(); };
+
         UpdateInfo();
-        FormClosing += (s, e) => { if (busy) { cancelling = true; e.Cancel = true; status.Text = "正在收尾…"; } };
+        UpdateTimeLabel();
+        SchedulePreview();
+
+        FormClosing += (s, e) =>
+        {
+            if (busy) { cancelling = true; e.Cancel = true; status.Text = "正在收尾…"; return; }
+            previewTimer.Stop();
+            previewBmp?.Dispose();
+            previewBmp = null;
+        };
+    }
+
+    // ---------- 小控件 ----------
+
+    void AddSmallButton(string text, int x, int y, int w, Action onClick)
+    {
+        var b = new Button
+        {
+            Text = text,
+            FlatStyle = FlatStyle.Flat,
+            ForeColor = Color.FromArgb(235, 235, 238),
+            BackColor = Color.FromArgb(52, 54, 60),
+            Font = new Font("Microsoft YaHei UI", 9f),
+            Bounds = new Rectangle(x, y, w, 28),
+            Cursor = Cursors.Hand
+        };
+        b.FlatAppearance.BorderSize = 0;
+        b.Click += (s, e) => onClick();
+        Controls.Add(b);
     }
 
     Label MakeLabel(string text, int x, int y)
@@ -109,11 +210,11 @@ sealed class VideoEditorForm : Form
         };
     }
 
-    NumericUpDown MakeNum(double max, decimal value, int x)
+    NumericUpDown MakeNum(double max, decimal value, int x, int y)
     {
-        var n = new NumericUpDown
+        return new NumericUpDown
         {
-            Bounds = new Rectangle(x, 57, 96, 28),
+            Bounds = new Rectangle(x, y, 96, 28),
             DecimalPlaces = 1,
             Increment = 0.5m,
             Minimum = 0,
@@ -124,7 +225,6 @@ sealed class VideoEditorForm : Form
             ForeColor = Color.FromArgb(235, 235, 238),
             TextAlign = HorizontalAlignment.Center
         };
-        return n;
     }
 
     Button MakeButton(string text, int x, Color back, int w, Action onClick)
@@ -136,7 +236,7 @@ sealed class VideoEditorForm : Form
             ForeColor = Color.White,
             BackColor = back,
             Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
-            Bounds = new Rectangle(x, 218, w, 32),
+            Bounds = new Rectangle(x, 454, w, 32),
             Cursor = Cursors.Hand
         };
         b.FlatAppearance.BorderSize = 0;
@@ -161,23 +261,144 @@ sealed class VideoEditorForm : Form
         }
     }
 
+    double CurrentTime => playhead.Value / 100.0;
+
+    // ---------- 预览 ----------
+
+    void UpdateTimeLabel()
+    {
+        if (timeLbl != null) timeLbl.Text = CurrentTime.ToString("0.0") + "s / " + duration.ToString("0.0") + "s";
+    }
+
+    void SchedulePreview()
+    {
+        if (previewTimer == null) return;
+        previewTimer.Stop();
+        previewTimer.Start();
+    }
+
+    void RenderPreview()
+    {
+        int gen = ++previewGeneration;
+        double t = CurrentTime;
+        var snapshot = new List<VideoTextLayer>(layers);
+
+        Task.Run(() =>
+        {
+            Bitmap bmp = null;
+            try
+            {
+                using var src = new VideoSource(path, videoOnly: true);
+                long want = (long)(t * 10_000_000);
+                byte[] last = null;
+                long lastTs = 0;
+                while (src.ReadFrame(out var frame, out var ts))
+                {
+                    last = frame;
+                    lastTs = ts;
+                    if (ts >= want) break;
+                }
+                if (last == null) return;
+                bmp = VideoTextRenderer.ToBitmap(last, src.Width, src.Height);
+                VideoTextRenderer.DrawOnto(bmp, snapshot, lastTs / 10_000_000.0);
+            }
+            catch (Exception)
+            {
+                bmp?.Dispose();
+                bmp = null;
+            }
+
+            if (bmp == null) return;
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    if (gen != previewGeneration) { bmp.Dispose(); return; }
+                    previewBmp?.Dispose();
+                    previewBmp = bmp;
+                    preview.Image = bmp;
+                    RefreshLayerHint();
+                }));
+            }
+            catch (Exception) { bmp.Dispose(); }
+        });
+    }
+
+    void RefreshLayerHint()
+    {
+        if (status == null || busy) return;
+        status.Text = layers.Count == 0
+            ? "还没有文字图层；点「＋ 加文字」"
+            : "共 " + layers.Count + " 个文字图层 · 当前预览 " + CurrentTime.ToString("0.0") + "s";
+    }
+
+    // ---------- 图层操作 ----------
+
+    void RebuildLayerList(int select = -1)
+    {
+        layerList.BeginUpdate();
+        layerList.Items.Clear();
+        foreach (var l in layers) layerList.Items.Add(l.Describe(duration));
+        layerList.EndUpdate();
+        if (select >= 0 && select < layerList.Items.Count) layerList.SelectedIndex = select;
+        SchedulePreview();
+        RefreshLayerHint();
+    }
+
+    void AddLayer()
+    {
+        var layer = new VideoTextLayer
+        {
+            Text = "文字",
+            StartSec = Math.Round(Math.Min(CurrentTime, Math.Max(0, duration - 0.5)), 1),
+            EndSec = duration,
+            Y = 0.82
+        };
+        using var dlg = new VideoTextLayerForm(layer, duration);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        layers.Add(layer);
+        RebuildLayerList(layers.Count - 1);
+    }
+
+    void EditLayer()
+    {
+        int i = layerList.SelectedIndex;
+        if (i < 0 || i >= layers.Count) return;
+        using var dlg = new VideoTextLayerForm(layers[i], duration);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RebuildLayerList(i);
+    }
+
+    void DeleteLayer()
+    {
+        int i = layerList.SelectedIndex;
+        if (i < 0 || i >= layers.Count) return;
+        layers.RemoveAt(i);
+        RebuildLayerList(Math.Min(i, layers.Count - 1));
+    }
+
+    // ---------- 导出 ----------
+
     void UpdateInfo()
     {
-        if (status == null || startBox == null || endBox == null) return;
+        if (startBox == null || endBox == null || status == null) return;
+        if (busy) return;
         double a = (double)startBox.Value, b = (double)endBox.Value;
         double len = Math.Max(0, b - a);
-        status.Text = "将导出 " + Fmt(len) + " → " + Fmt(len / Speed) + "（" + startBox.Value.ToString("0.0") + "s → " + endBox.Value.ToString("0.0") + "s）";
-        if (Speed != 1.0 && busy == false) status.Text += "，无声音";
+        status.Text = "将导出 " + Fmt(len) + " → " + Fmt(len / Speed) +
+                      "（" + startBox.Value.ToString("0.0") + "s → " + endBox.Value.ToString("0.0") + "s）" +
+                      (Speed != 1.0 ? "，无声音" : "");
     }
 
     void ExportMp4()
     {
         if (busy) return;
         var dest = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + "-剪辑.mp4");
+        var ls = new List<VideoTextLayer>(layers);
         Run(async () =>
         {
             await Task.Run(() => VideoExporter.ExportMp4(path, dest, (double)startBox.Value, (double)endBox.Value,
-                                                         Speed, 30, p => Report(p, "正在导出 MP4"), () => cancelling));
+                                                         Speed, 30, p => Report(p, "正在导出 MP4"), () => cancelling, ls));
             if (!cancelling) Done(dest);
         });
     }
@@ -186,10 +407,11 @@ sealed class VideoEditorForm : Form
     {
         if (busy) return;
         var dest = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + ".gif");
+        var ls = new List<VideoTextLayer>(layers);
         Run(async () =>
         {
             await Task.Run(() => VideoExporter.ExportGif(path, dest, (double)startBox.Value, (double)endBox.Value,
-                                                         Speed, 10, p => Report(p, "正在导出 GIF"), () => cancelling));
+                                                         Speed, 10, p => Report(p, "正在导出 GIF"), () => cancelling, ls));
             if (!cancelling) Done(dest);
         });
     }
@@ -223,6 +445,7 @@ sealed class VideoEditorForm : Form
     {
         startBox.Enabled = endBox.Enabled = speedBox.Enabled = on;
         mp4Btn.Enabled = gifBtn.Enabled = on;
+        layerList.Enabled = on;
         closeBtn.Text = on ? "关闭" : "取消";
     }
 

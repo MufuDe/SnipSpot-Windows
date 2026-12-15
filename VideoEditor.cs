@@ -371,7 +371,7 @@ sealed class VideoSource : IDisposable
 static class VideoExporter
 {
     public static void ExportMp4(string src, string dest, double startSec, double endSec, double speed, int fps,
-                                 Action<double> progress, Func<bool> cancelled)
+                                 Action<double> progress, Func<bool> cancelled, List<VideoTextLayer> textLayers = null)
     {
         using var reader = new VideoSource(src, videoOnly: speed != 1.0);
         long srcStart = (long)(startSec * 10_000_000);
@@ -388,6 +388,16 @@ static class VideoExporter
         {
             long outIdx = 0;
             byte[] current = null;
+            long currentTs = srcStart;
+
+            // 文字图层按「原片时间」判可见区间，所以这里传的是源帧时间戳
+            void Emit(byte[] frame, long srcTs, long idx)
+            {
+                var f = (textLayers != null && textLayers.Count > 0)
+                    ? VideoTextRenderer.Overlay(frame, reader.Width, reader.Height, textLayers, srcTs / 10_000_000.0)
+                    : frame;
+                writer.WriteFrame(f, idx * frameDur, frameDur);
+            }
 
             while (outIdx < totalFrames)
             {
@@ -398,18 +408,19 @@ static class VideoExporter
                     if (current == null) break;
                     while (outIdx < totalFrames)
                     {
-                        writer.WriteFrame(current, outIdx * frameDur, frameDur);
+                        Emit(current, currentTs, outIdx);
                         outIdx++;
                     }
                     break;
                 }
                 if (ts < srcStart) continue;
                 current = frame;
+                currentTs = ts;
                 while (outIdx < totalFrames)
                 {
                     double want = srcStart + outIdx * (double)frameDur * speed;
                     if (want > ts) break;
-                    writer.WriteFrame(current, outIdx * frameDur, frameDur);
+                    Emit(current, ts, outIdx);
                     outIdx++;
                 }
                 if (progress != null && (outIdx % 10 == 0)) progress(Math.Min(0.92, outIdx / (double)totalFrames));
@@ -420,7 +431,7 @@ static class VideoExporter
             {
                 while (outIdx < totalFrames)
                 {
-                    writer.WriteFrame(current, outIdx * frameDur, frameDur);
+                    Emit(current, currentTs, outIdx);
                     outIdx++;
                 }
             }
@@ -451,7 +462,7 @@ static class VideoExporter
     }
 
     public static void ExportGif(string src, string dest, double startSec, double endSec, double speed,
-                                 int gifFps, Action<double> progress, Func<bool> cancelled)
+                                 int gifFps, Action<double> progress, Func<bool> cancelled, List<VideoTextLayer> textLayers = null)
     {
         using var reader = new VideoSource(src, videoOnly: true);
         long srcStart = (long)(startSec * 10_000_000);
@@ -470,29 +481,39 @@ static class VideoExporter
 
         var frames = new List<byte[]>();
         byte[] current = null;
+        long currentTs = srcStart;
         int idx = 0;
+
+        byte[] Compose(byte[] frame, long srcTs)
+        {
+            var f = (textLayers != null && textLayers.Count > 0)
+                ? VideoTextRenderer.Overlay(frame, reader.Width, reader.Height, textLayers, srcTs / 10_000_000.0)
+                : frame;
+            return ScaleToRgb(f, reader.Width, reader.Height, scaleW, scaleH);
+        }
         while (idx < total && frames.Count < total)
         {
             if (cancelled != null && cancelled()) return;
             if (!reader.ReadFrame(out var frame, out var ts))
             {
                 if (current == null) break;
-                while (idx < total) { frames.Add(ScaleToRgb(current, reader.Width, reader.Height, scaleW, scaleH)); idx++; }
+                while (idx < total) { frames.Add(Compose(current, currentTs)); idx++; }
                 break;
             }
             if (ts < srcStart) continue;
             current = frame;
+            currentTs = ts;
             while (idx < total)
             {
                 double want = srcStart + idx * (double)frameDur * speed;
                 if (want > ts) break;
-                frames.Add(ScaleToRgb(current, reader.Width, reader.Height, scaleW, scaleH));
+                frames.Add(Compose(current, ts));
                 idx++;
             }
             progress?.Invoke(Math.Min(0.7, idx / (double)total * 0.7));
             if (ts >= srcEnd) break;
         }
-        while (idx < total && current != null) { frames.Add(ScaleToRgb(current, reader.Width, reader.Height, scaleW, scaleH)); idx++; }
+        while (idx < total && current != null) { frames.Add(Compose(current, currentTs)); idx++; }
 
         if (frames.Count == 0) throw new InvalidOperationException("这段里没有取到画面");
         progress?.Invoke(0.75);
