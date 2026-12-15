@@ -1,4 +1,4 @@
-SnipSpot for Windows 0.3.2
+SnipSpot for Windows 0.3.3
 作者：MufuDe   仓库：https://github.com/MufuDe/SnipSpot
 
 一、怎么开始用
@@ -17,6 +17,8 @@ SnipSpot for Windows 0.3.2
 
 三、截屏时怎么操作
   拖动鼠标框一块 → 松开进入标注。
+  鼠标旁会跟一个放大镜（每个像素放大 11 倍，带网格和中心十字），
+  右下角显示当前像素坐标和 #RRGGBB 色值；按 C 复制色值，按住 Alt 临时隐藏放大镜。
   Esc              取消 / 退出
   Enter 或 Ctrl+C  复制到剪贴板
   Ctrl+S           另存为 PNG / JPG
