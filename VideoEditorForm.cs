@@ -16,9 +16,10 @@ sealed class VideoEditorForm : Form
     readonly Button mp4Btn, gifBtn, closeBtn;
     readonly PictureBox preview;
     readonly TrackBar playhead;
-    readonly ListBox layerList, zoomList;
+    readonly ListBox layerList, zoomList, maskList;
     readonly List<VideoTextLayer> layers = new List<VideoTextLayer>();
     readonly List<VideoZoomLayer> zooms = new List<VideoZoomLayer>();
+    readonly List<VideoMaskLayer> masks = new List<VideoMaskLayer>();
     readonly System.Windows.Forms.Timer previewTimer;
     int previewGeneration;
     Bitmap previewBmp;
@@ -88,7 +89,7 @@ sealed class VideoEditorForm : Form
 
         layerList = new ListBox
         {
-            Bounds = new Rectangle(516, 64, 284, 104),
+            Bounds = new Rectangle(516, 62, 284, 72),
             Font = new Font("Microsoft YaHei UI", 9f),
             BackColor = Color.FromArgb(44, 46, 52),
             ForeColor = Color.FromArgb(235, 235, 238),
@@ -99,21 +100,21 @@ sealed class VideoEditorForm : Form
         layerList.DoubleClick += (s, e) => EditLayer();
         Controls.Add(layerList);
 
-        AddSmallButton("＋ 加文字", 516, 172, 92, AddLayer);
-        AddSmallButton("编辑", 612, 172, 92, EditLayer);
-        AddSmallButton("删除", 708, 172, 92, DeleteLayer);
+        AddSmallButton("＋ 加文字", 516, 138, 92, AddLayer);
+        AddSmallButton("编辑", 612, 138, 92, EditLayer);
+        AddSmallButton("删除", 708, 138, 92, DeleteLayer);
 
         Controls.Add(new Label
         {
             Text = "镜头放大（punch-in）",
             ForeColor = Color.FromArgb(180, 182, 190),
             Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
-            Bounds = new Rectangle(516, 208, 280, 20)
+            Bounds = new Rectangle(516, 172, 280, 20)
         });
 
         zoomList = new ListBox
         {
-            Bounds = new Rectangle(516, 230, 284, 72),
+            Bounds = new Rectangle(516, 192, 284, 72),
             Font = new Font("Microsoft YaHei UI", 9f),
             BackColor = Color.FromArgb(44, 46, 52),
             ForeColor = Color.FromArgb(235, 235, 238),
@@ -124,17 +125,35 @@ sealed class VideoEditorForm : Form
         zoomList.DoubleClick += (s, e) => EditZoom();
         Controls.Add(zoomList);
 
-        AddSmallButton("＋ 加放大", 516, 306, 92, AddZoom);
-        AddSmallButton("编辑", 612, 306, 92, EditZoom);
-        AddSmallButton("删除", 708, 306, 92, DeleteZoom);
+        AddSmallButton("＋ 加放大", 516, 268, 92, AddZoom);
+        AddSmallButton("编辑", 612, 268, 92, EditZoom);
+        AddSmallButton("删除", 708, 268, 92, DeleteZoom);
 
+        // ---- 遮挡 ----
         Controls.Add(new Label
         {
-            Text = "双击条目可改参数；时间重叠时以列表靠下的为准\n拖动下面的播放头就能看到效果",
-            ForeColor = Color.FromArgb(130, 132, 140),
-            Font = new Font("Microsoft YaHei UI", 8.5f),
-            Bounds = new Rectangle(516, 340, 284, 44)
+            Text = "遮挡（隐私打码）",
+            ForeColor = Color.FromArgb(180, 182, 190),
+            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+            Bounds = new Rectangle(516, 302, 280, 20)
         });
+
+        maskList = new ListBox
+        {
+            Bounds = new Rectangle(516, 322, 284, 72),
+            Font = new Font("Microsoft YaHei UI", 9f),
+            BackColor = Color.FromArgb(44, 46, 52),
+            ForeColor = Color.FromArgb(235, 235, 238),
+            BorderStyle = BorderStyle.None,
+            IntegralHeight = false
+        };
+        maskList.SelectedIndexChanged += (s, e) => SchedulePreview();
+        maskList.DoubleClick += (s, e) => EditMask();
+        Controls.Add(maskList);
+
+        AddSmallButton("＋ 加遮挡", 516, 398, 92, AddMask);
+        AddSmallButton("编辑", 612, 398, 92, EditMask);
+        AddSmallButton("删除", 708, 398, 92, DeleteMask);
 
         // ---- 下：区间 / 倍速 / 进度 ----
         Controls.Add(MakeLabel("起点", 20, 372));
@@ -309,6 +328,7 @@ sealed class VideoEditorForm : Form
         double t = CurrentTime;
         var snapshot = new List<VideoTextLayer>(layers);
         var zoomSnapshot = new List<VideoZoomLayer>(zooms);
+        var maskSnapshot = new List<VideoMaskLayer>(masks);
 
         Task.Run(() =>
         {
@@ -327,7 +347,7 @@ sealed class VideoEditorForm : Form
                 }
                 if (last == null) return;
                 using var raw = VideoTextRenderer.ToBitmap(last, src.Width, src.Height);
-                bmp = VideoFx.Compose(raw, snapshot, zoomSnapshot, lastTs / 10_000_000.0) ?? new Bitmap(raw);
+                bmp = VideoFx.Compose(raw, snapshot, zoomSnapshot, maskSnapshot, lastTs / 10_000_000.0) ?? new Bitmap(raw);
             }
             catch (Exception)
             {
@@ -354,9 +374,10 @@ sealed class VideoEditorForm : Form
     void RefreshLayerHint()
     {
         if (status == null || busy) return;
-        status.Text = layers.Count == 0 && zooms.Count == 0
-            ? "还没有图层；右侧可以加文字 / 水印 / 放大"
-            : "文字 " + layers.Count + " · 放大 " + zooms.Count + " · 当前预览 " + CurrentTime.ToString("0.0") + "s";
+        status.Text = layers.Count == 0 && zooms.Count == 0 && masks.Count == 0
+            ? "还没有图层；右侧可以加文字 / 水印 / 放大 / 遮挡"
+            : "文字 " + layers.Count + " · 放大 " + zooms.Count + " · 遮挡 " + masks.Count +
+              " · 当前预览 " + CurrentTime.ToString("0.0") + "s";
     }
 
     // ---------- 图层操作 ----------
@@ -448,6 +469,49 @@ sealed class VideoEditorForm : Form
         RebuildZoomList(Math.Min(i, zooms.Count - 1));
     }
 
+    // ---------- 遮挡层 ----------
+
+    void RebuildMaskList(int select = -1)
+    {
+        maskList.BeginUpdate();
+        maskList.Items.Clear();
+        foreach (var m in masks) maskList.Items.Add(m.Describe(duration));
+        maskList.EndUpdate();
+        if (select >= 0 && select < maskList.Items.Count) maskList.SelectedIndex = select;
+        SchedulePreview();
+        RefreshLayerHint();
+    }
+
+    void AddMask()
+    {
+        var m = new VideoMaskLayer
+        {
+            StartSec = Math.Round(Math.Min(CurrentTime, Math.Max(0, duration - 0.5)), 1),
+            EndSec = duration
+        };
+        using var dlg = new VideoMaskLayerForm(m, duration);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        masks.Add(m);
+        RebuildMaskList(masks.Count - 1);
+    }
+
+    void EditMask()
+    {
+        int i = maskList.SelectedIndex;
+        if (i < 0 || i >= masks.Count) return;
+        using var dlg = new VideoMaskLayerForm(masks[i], duration);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RebuildMaskList(i);
+    }
+
+    void DeleteMask()
+    {
+        int i = maskList.SelectedIndex;
+        if (i < 0 || i >= masks.Count) return;
+        masks.RemoveAt(i);
+        RebuildMaskList(Math.Min(i, masks.Count - 1));
+    }
+
     // ---------- 导出 ----------
 
     void UpdateInfo()
@@ -467,10 +531,11 @@ sealed class VideoEditorForm : Form
         var dest = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + "-剪辑.mp4");
         var ls = new List<VideoTextLayer>(layers);
         var zs = new List<VideoZoomLayer>(zooms);
+        var ms = new List<VideoMaskLayer>(masks);
         Run(async () =>
         {
             await Task.Run(() => VideoExporter.ExportMp4(path, dest, (double)startBox.Value, (double)endBox.Value,
-                                                         Speed, 30, p => Report(p, "正在导出 MP4"), () => cancelling, ls, zs));
+                                                         Speed, 30, p => Report(p, "正在导出 MP4"), () => cancelling, ls, zs, ms));
             if (!cancelling) Done(dest);
         });
     }
@@ -481,10 +546,11 @@ sealed class VideoEditorForm : Form
         var dest = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + ".gif");
         var ls = new List<VideoTextLayer>(layers);
         var zs = new List<VideoZoomLayer>(zooms);
+        var ms = new List<VideoMaskLayer>(masks);
         Run(async () =>
         {
             await Task.Run(() => VideoExporter.ExportGif(path, dest, (double)startBox.Value, (double)endBox.Value,
-                                                         Speed, 10, p => Report(p, "正在导出 GIF"), () => cancelling, ls, zs));
+                                                         Speed, 10, p => Report(p, "正在导出 GIF"), () => cancelling, ls, zs, ms));
             if (!cancelling) Done(dest);
         });
     }
@@ -518,7 +584,7 @@ sealed class VideoEditorForm : Form
     {
         startBox.Enabled = endBox.Enabled = speedBox.Enabled = on;
         mp4Btn.Enabled = gifBtn.Enabled = on;
-        layerList.Enabled = zoomList.Enabled = on;
+        layerList.Enabled = zoomList.Enabled = maskList.Enabled = on;
         closeBtn.Text = on ? "关闭" : "取消";
     }
 
