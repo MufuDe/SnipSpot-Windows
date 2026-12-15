@@ -36,6 +36,18 @@ static class Recorder
         if (IsRecording) return;
         // H.264 要求宽高为偶数
         var r = new Rectangle(region.X, region.Y, Math.Max(32, region.Width & ~1), Math.Max(32, region.Height & ~1));
+        if (Config.RecordCountdown)
+        {
+            // 让用户有时间把要录的窗口摆好；倒计时窗自己先关掉再开录，不会被录进去
+            new CountdownForm(3, () => StartNow(r)).Show();
+            return;
+        }
+        StartNow(r);
+    }
+
+    static void StartNow(Rectangle r)
+    {
+        if (IsRecording) return;
         try
         {
             Current = new RecordingSession(r, 30);
