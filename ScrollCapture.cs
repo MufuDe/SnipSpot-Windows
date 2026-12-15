@@ -29,6 +29,8 @@ class ScrollForm : Form
     string status = "";
 
     const int MaxHeight = 16000;
+    /// <summary>手动模式下连续多少次 tick 没新内容就认为到底（420ms × 10 ≈ 4 秒）</summary>
+    const int ManualIdleTicks = 10;
 
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, int data, UIntPtr extra);
@@ -177,8 +179,16 @@ class ScrollForm : Form
         hud?.SetStatus(text);
     }
 
-    string ProgressText => (autoMode ? "自动滚动中… " : "手动滚动中（自己滚鼠标）… ")
-                           + "已拼接 " + (result?.Height ?? sel.Height) + " px · " + steps + " 帧";
+    string ProgressText
+    {
+        get
+        {
+            var head = autoMode
+                ? "自动滚动中…滚到底会自动结束"
+                : "用滚轮缓慢向下滚，滚到底停住（4 秒没变化自动结束）";
+            return head + "\r\n已拼接 " + (result?.Height ?? sel.Height) + " px · " + steps + " 帧";
+        }
+    }
 
     /// <summary>一次 tick：先收上一轮滚动的结果，再发下一次滚动（流水线，不用嵌套计时器）</summary>
     void Tick()
@@ -259,7 +269,7 @@ class ScrollForm : Form
         }
     }
 
-    /// <summary>本次没拼出新内容：自动模式连续几次就收工，手动的交给人决定</summary>
+    /// <summary>本次没拼出新内容：自动模式连 3 次就收工；手动模式宽限 10 次（约 4 秒）再自动收工</summary>
     void Stall(string reason)
     {
         stalls++;
@@ -267,15 +277,18 @@ class ScrollForm : Form
         {
             UpdateHud(reason + "（" + stalls + "/3），马上收工…");
             if (stalls >= 3) Finish();
+            return;
         }
-        else if (stalls == 3)
+        if (stalls >= ManualIdleTicks)
         {
-            UpdateHud("没检测到新内容——再滚一下，或点「停止并编辑」");
+            UpdateHud("没再滚了，收工。");
+            Finish();
+            return;
         }
+        if (stalls == 3)
+            UpdateHud(reason + "——继续往下滚，停住 " + (ManualIdleTicks * 420 / 1000) + " 秒也会自动结束");
         else
-        {
             UpdateHud(ProgressText);
-        }
     }
 
     void Finish()
