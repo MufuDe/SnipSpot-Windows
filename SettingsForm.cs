@@ -12,7 +12,7 @@ class SettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(470, 486);
+        ClientSize = new Size(470, 620);
         Font = new Font("Microsoft YaHei UI", 9f);
         BackColor = Color.FromArgb(250, 250, 250);
 
@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.3.0 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.5.0 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -140,17 +140,70 @@ class SettingsForm : Form
         };
         hotkeyBox.Controls.Add(new Label
         {
-            Text = "F1              截屏\nCtrl + F1       截屏并自动复制\nAlt + F1        捕获上次区域\nF3              贴图（剪贴板）\nShift + F3      隐藏 / 显示所有贴图\nCtrl + F3       切换到另一贴图组\nCtrl+Shift+S    滚动截屏\nCtrl+Shift+P    四点透视校正\nCtrl+Shift+T    识别文字与二维码",
+            Text = "F1              截屏\nCtrl + F1       截屏并自动复制\nShift + F1      自定义截屏（直接另存为）\nAlt + F1        捕获上次区域\nF3              贴图（剪贴板）\nShift + F3      隐藏 / 显示所有贴图\nCtrl + F3       切换到另一贴图组\nCtrl+Shift+S    滚动截屏\nCtrl+Shift+P    四点透视校正\nCtrl+Shift+T    识别文字与二维码\nCtrl+Shift+R    录制区域",
             Location = new Point(12, 20),
             AutoSize = true,
             Font = new Font("Consolas", 9.5f)
         });
         Controls.Add(hotkeyBox);
 
+        var cbNoHotkey = new CheckBox
+        {
+            Text = "禁用全部全局快捷键（别的软件冲突时临时用）",
+            Location = new Point(28, 410),
+            AutoSize = true,
+            Checked = Config.DisableHotkeys
+        };
+        cbNoHotkey.CheckedChanged += (s2, e2) =>
+        {
+            Config.DisableHotkeys = cbNoHotkey.Checked;
+            Config.Save();
+            TrayContext.ApplyHotKeys();
+        };
+        Controls.Add(cbNoHotkey);
+
+        // 录制分组
+        var recBox = new GroupBox
+        {
+            Text = "录制",
+            Location = new Point(20, 436),
+            Size = new Size(430, 108)
+        };
+        var cbMic = new CheckBox
+        {
+            Text = "录麦克风声音",
+            Location = new Point(14, 24),
+            AutoSize = true,
+            Checked = Config.RecordMic
+        };
+        cbMic.CheckedChanged += (s2, e2) => { Config.RecordMic = cbMic.Checked; Config.Save(); };
+        recBox.Controls.Add(cbMic);
+
+        var cbSys = new CheckBox
+        {
+            Text = "录系统声音（电脑里放的声音）",
+            Location = new Point(14, 50),
+            AutoSize = true,
+            Checked = Config.RecordSystem
+        };
+        cbSys.CheckedChanged += (s2, e2) => { Config.RecordSystem = cbSys.Checked; Config.Save(); };
+        recBox.Controls.Add(cbSys);
+
+        var cbCd = new CheckBox
+        {
+            Text = "录制前 3 秒倒计时",
+            Location = new Point(240, 24),
+            AutoSize = true,
+            Checked = Config.RecordCountdown
+        };
+        cbCd.CheckedChanged += (s2, e2) => { Config.RecordCountdown = cbCd.Checked; Config.Save(); };
+        recBox.Controls.Add(cbCd);
+        Controls.Add(recBox);
+
         var btnFolder = new Button
         {
             Text = "打开历史文件夹",
-            Location = new Point(20, 424),
+            Location = new Point(20, 556),
             Size = new Size(140, 30)
         };
         btnFolder.Click += (s, e) =>
@@ -163,7 +216,7 @@ class SettingsForm : Form
         var btnClose = new Button
         {
             Text = "关闭",
-            Location = new Point(370, 424),
+            Location = new Point(370, 556),
             Size = new Size(80, 30),
             DialogResult = DialogResult.OK
         };
