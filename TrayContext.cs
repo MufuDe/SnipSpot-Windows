@@ -23,6 +23,7 @@ class TrayContext : ApplicationContext
     const int HK_PinToggle = 7;
     const int HK_PinGroup = 8;
     const int HK_Ocr = 9;
+    const int HK_Record = 10;
 
     public TrayContext()
     {
@@ -74,6 +75,20 @@ class TrayContext : ApplicationContext
         menu.Items.Add(Item("滚动截屏…", "Ctrl+Shift+S", (s, e) => StartScroll()));
         menu.Items.Add(Item("四点透视校正…", "Ctrl+Shift+P", (s, e) => StartPerspective()));
         menu.Items.Add(Item("识别文字与二维码…", "Ctrl+Shift+T", (s, e) => StartOcr()));
+        menu.Items.Add(new ToolStripSeparator());
+
+        // 2.5 录制
+        menu.Items.Add(Item("录制区域…", "Ctrl+Shift+R", (s, e) =>
+        {
+            RecordingForm.Recorder_Toast = msg => { if (Config.Hints) Balloon("SnipSpot", msg); };
+            Recorder.StartRegion();
+        }));
+        menu.Items.Add(Item("录制整个屏幕", "", (s, e) => StartRecordFull()));
+        menu.Items.Add(Item("打开视频文件夹", "", (s, e) =>
+        {
+            try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Recorder.VideosDir + "\"") { UseShellExecute = true }); }
+            catch (Exception) { }
+        }));
         menu.Items.Add(new ToolStripSeparator());
 
         // 3. 贴图
@@ -136,7 +151,7 @@ class TrayContext : ApplicationContext
             catch (Exception) { }
         }));
         menu.Items.Add(Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.3.0\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.4.0\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("退出", "", (s, e) => Quit()));
@@ -252,6 +267,7 @@ class TrayContext : ApplicationContext
         if (!hotKeys.Register(HK_Perspective, Native.MOD_CONTROL | Native.MOD_SHIFT, Keys.P)) fails.Add("Ctrl+Shift+P");
         if (!hotKeys.Register(HK_Scroll, Native.MOD_CONTROL | Native.MOD_SHIFT, Keys.S)) fails.Add("Ctrl+Shift+S");
         if (!hotKeys.Register(HK_Ocr, Native.MOD_CONTROL | Native.MOD_SHIFT, Keys.T)) fails.Add("Ctrl+Shift+T");
+        if (!hotKeys.Register(HK_Record, Native.MOD_CONTROL | Native.MOD_SHIFT, Keys.R)) fails.Add("Ctrl+Shift+R");
         if (fails.Count > 0)
             Balloon("部分快捷键被占用", "注册失败：" + string.Join(" / ", fails) + "，可以继续用托盘菜单");
     }
@@ -269,6 +285,7 @@ class TrayContext : ApplicationContext
             case HK_Perspective: StartPerspective(); break;
             case HK_Scroll: StartScroll(); break;
             case HK_Ocr: StartOcr(); break;
+            case HK_Record: ToggleRecord(); break;
         }
     }
 
@@ -321,6 +338,20 @@ class TrayContext : ApplicationContext
         f.Show();
         f.Activate();
         f.Focus();
+    }
+
+    void ToggleRecord()
+    {
+        if (Recorder.IsRecording) { Recorder.Stop(); return; }
+        RecordingForm.Recorder_Toast = msg => { if (Config.Hints) Balloon("SnipSpot", msg); };
+        Recorder.StartRegion();
+    }
+
+    void StartRecordFull()
+    {
+        if (Recorder.IsRecording) { Recorder.Stop(); return; }
+        RecordingForm.Recorder_Toast = msg => { if (Config.Hints) Balloon("SnipSpot", msg); };
+        Recorder.StartFullScreen();
     }
 
     void StartOcr()

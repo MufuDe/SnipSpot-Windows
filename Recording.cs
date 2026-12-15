@@ -1,0 +1,505 @@
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+
+namespace SnipSpot;
+
+/// <summary>屏幕录制：GDI 抓帧 + Media Foundation 的 H.264 SinkWriter 直出 MP4</summary>
+static class Recorder
+{
+    public static RecordingSession Current { get; private set; }
+    public static bool IsRecording => Current != null;
+
+    public static void StartRegion()
+    {
+        if (CaptureForm.Open.Count > 0 || IsRecording) return;
+        CaptureForm.PresetAbsolute = Rectangle.Empty;
+        CaptureForm.OneShotCopy = false;
+        CaptureForm.Toast = null;
+        CaptureForm.OnCommit = (bmp, region) =>
+        {
+            var r = region;
+            if (r.Width < 32 || r.Height < 32) return;
+            Start(r);
+        };
+        CaptureForm.BeginOnAllScreens();
+    }
+
+    public static void StartFullScreen()
+    {
+        if (IsRecording) return;
+        Start(Native.VirtualScreen);
+    }
+
+    public static void Start(Rectangle region)
+    {
+        if (IsRecording) return;
+        // H.264 要求宽高为偶数
+        var r = new Rectangle(region.X, region.Y, Math.Max(32, region.Width & ~1), Math.Max(32, region.Height & ~1));
+        try
+        {
+            Current = new RecordingSession(r, 30);
+            Current.Start();
+            var form = new RecordingForm(Current);
+            form.Show();
+        }
+        catch (Exception ex)
+        {
+            Current = null;
+            MessageBox.Show("录制启动失败：" + ex.Message + "\n\n（系统需要 Media Foundation 的 H.264 编码器，Win10/11 默认自带）",
+                "SnipSpot 录制", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    public static void Stop()
+    {
+        var s = Current;
+        if (s == null) return;
+        Current = null;
+        s.Stop();
+    }
+
+    public static string VideosDir
+    {
+        get
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "SnipSpot");
+            try { Directory.CreateDirectory(dir); } catch (Exception) { }
+            return dir;
+        }
+    }
+}
+
+/// <summary>一次录制：后台线程抓帧 → 写 MP4，界面只有一条控制条 + 一圈红框</summary>
+class RecordingSession
+{
+    readonly Rectangle rect;
+    readonly int fps;
+    readonly string path;
+    readonly int width, height;
+    Thread thread;
+    volatile bool stopping;
+    public event Action<TimeSpan> TimeChanged;
+    public event Action<string> Finished;
+    public event Action<string> Failed;
+
+    public Rectangle Rect => rect;
+    public string Path => path;
+
+    public RecordingSession(Rectangle region, int fps)
+    {
+        rect = region;
+        this.fps = Math.Clamp(fps, 10, 60);
+        width = region.Width & ~1;
+        height = region.Height & ~1;
+        path = System.IO.Path.Combine(Recorder.VideosDir,
+            "SnipSpot-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".mp4");
+    }
+
+    public void Start()
+    {
+        thread = new Thread(Loop) { IsBackground = true, Name = "SnipSpot-Recorder" };
+        thread.Start();
+    }
+
+    public void Stop()
+    {
+        stopping = true;
+        if (thread != null && !thread.Join(4000))
+        {
+            // 卡住了也不能挂住界面
+        }
+    }
+
+    void Loop()
+    {
+        Mp4Writer writer = null;
+        var sw = Stopwatch.StartNew();
+        long lastTime = 0;
+        int frameIndex = 0;
+        try
+        {
+            Thread.Sleep(200);   // 等选框 overlay 彻底消失，别把它录进去
+            writer = new Mp4Writer(path, width, height, this.fps);
+
+            using var bmp = new Bitmap(width, height, PixelFormat.Format32bppRgb);
+            using var g = Graphics.FromImage(bmp);
+            var frame = new byte[width * height * 4];
+            long frameTicks = TimeSpan.TicksPerSecond / this.fps;
+
+            while (!stopping)
+            {
+                long target = frameIndex * frameTicks;
+                while (!stopping && sw.Elapsed.Ticks < target) Thread.Sleep(1);
+                if (stopping) break;
+
+                try
+                {
+                    g.CopyFromScreen(rect.Left, rect.Top, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
+                }
+                catch (Exception)
+                {
+                    // 屏幕锁了 / 分辨率变了：这一帧跳过，别让录制崩掉
+                    frameIndex++;
+                    continue;
+                }
+
+                FlipIntoFrame(bmp, frame);
+                long now = sw.Elapsed.Ticks;
+                long duration = Math.Max(1, now - lastTime);
+                writer.WriteFrame(frame, lastTime, duration);
+                lastTime = now;
+                frameIndex++;
+
+                if (frameIndex % this.fps == 0)
+                {
+                    var t = sw.Elapsed;
+                    try { TimeChanged?.Invoke(t); } catch (Exception) { }
+                }
+            }
+
+            if (lastTime == 0)
+            {
+                // 一帧都没录到：至少写一帧，避免生成坏文件
+                writer.WriteFrame(new byte[width * height * 4], 0, frameTicks);
+            }
+            writer.Close();
+            try { Finished?.Invoke(path); } catch (Exception) { }
+        }
+        catch (Exception ex)
+        {
+            try { writer?.Abort(); } catch (Exception) { }
+            try { if (File.Exists(path)) File.Delete(path); } catch (Exception) { }
+            try { Failed?.Invoke(ex.Message); } catch (Exception) { }
+        }
+        finally
+        {
+            try { writer?.Dispose(); } catch (Exception) { }
+        }
+    }
+
+    /// <summary>Bitmap 是自上而下的 BGRA；MF 的 RGB32 输入要自下而上，这里顺手翻过来</summary>
+    static unsafe void FlipIntoFrame(Bitmap bmp, byte[] frame)
+    {
+        var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            int stride = data.Stride;
+            int rowBytes = bmp.Width * 4;
+            byte* src = (byte*)data.Scan0;
+            fixed (byte* dst0 = frame)
+            {
+                for (int y = 0; y < bmp.Height; y++)
+                {
+                    byte* s = src + (long)y * stride;
+                    byte* d = dst0 + (long)(bmp.Height - 1 - y) * rowBytes;
+                    Buffer.MemoryCopy(s, d, rowBytes, rowBytes);
+                }
+            }
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+    }
+}
+
+/// <summary>Media Foundation 的 IMFSinkWriter 包装：RGB32 进、H.264 MP4 出</summary>
+sealed class Mp4Writer : IDisposable
+{
+    IMFSinkWriter writer;
+    int streamIndex;
+    int width, height;
+    long bufferSize;
+
+    public Mp4Writer(string path, int w, int h, int fps)
+    {
+        width = w & ~1;
+        height = h & ~1;
+        if (width < 16 || height < 16) throw new InvalidOperationException("录制区域太小");
+
+        int mfVersion = (2 << 16) | 0x70;
+        int hr = MFStartup(mfVersion, 0);
+        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+
+        hr = MFCreateSinkWriterFromURL(path, IntPtr.Zero, IntPtr.Zero, out writer);
+        if (hr < 0 || writer == null) throw new InvalidOperationException("创建 MP4 写入器失败（0x" + hr.ToString("X8") + "）");
+
+        ulong rate = (ulong)fps;
+        ulong frameSize = ((ulong)(uint)width << 32) | (uint)height;
+        ulong frameRate = (rate << 32) | 1;
+
+        // 输出：H.264
+        MFCreateMediaType(out var outType);
+        outType.SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        outType.SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+        outType.SetUINT32(MF_MT_AVG_BITRATE, (uint)Math.Clamp((long)width * height * fps * 7 / 100, 1_500_000, 12_000_000));
+        outType.SetUINT32(MF_MT_INTERLACE_MODE, 2);
+        outType.SetUINT64(MF_MT_FRAME_SIZE, frameSize);
+        outType.SetUINT64(MF_MT_FRAME_RATE, frameRate);
+        outType.SetUINT32(MF_MT_MPEG2_PROFILE, 0x42);   // Baseline，兼容性最好
+        uint stream;
+        writer.AddStream(outType, out stream);
+        streamIndex = (int)stream;
+
+        // 输入：BGRA（自下而上）
+        MFCreateMediaType(out var inType);
+        inType.SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        inType.SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+        inType.SetUINT32(MF_MT_INTERLACE_MODE, 2);
+        inType.SetUINT64(MF_MT_FRAME_SIZE, frameSize);
+        inType.SetUINT64(MF_MT_FRAME_RATE, frameRate);
+        inType.SetUINT32(MF_MT_DEFAULT_STRIDE, (uint)(width * 4));
+        inType.SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, 1);
+        writer.SetInputMediaType(stream, inType, IntPtr.Zero);
+
+        MARSHAL_ReleaseComObject(outType);
+        MARSHAL_ReleaseComObject(inType);
+
+        bufferSize = (long)width * height * 4;
+        writer.BeginWriting();
+    }
+
+    public void WriteFrame(byte[] frame, long time, long duration)
+    {
+        if (writer == null) return;
+        // 每帧单独一份 buffer：编码器可能异步还在读上一帧
+        MFCreateMemoryBuffer((uint)Math.Min(frame.Length, int.MaxValue), out var buffer);
+        MFCreateSample(out var sample);
+        try
+        {
+            buffer.Lock(out var ptr, out _, out _);
+            try
+            {
+                Marshal.Copy(frame, 0, ptr, frame.Length);
+            }
+            finally
+            {
+                buffer.Unlock();
+            }
+            buffer.SetCurrentLength((uint)frame.Length);
+            sample.AddBuffer(buffer);
+            sample.SetSampleTime(time);
+            sample.SetSampleDuration(Math.Max(1, duration));
+            writer.WriteSample((uint)streamIndex, sample);
+        }
+        finally
+        {
+            MARSHAL_ReleaseComObject(sample);
+            MARSHAL_ReleaseComObject(buffer);
+        }
+    }
+
+    public void Close()
+    {
+        if (writer == null) return;
+        writer.FinalizeWriter();
+        MARSHAL_ReleaseComObject(writer);
+        writer = null;
+    }
+
+    public void Abort()
+    {
+        MARSHAL_ReleaseComObject(writer);
+        writer = null;
+    }
+
+    public void Dispose()
+    {
+        if (writer != null) { MARSHAL_ReleaseComObject(writer); writer = null; }
+        try { MFShutdown(); } catch (Exception) { }
+    }
+
+    static void MARSHAL_ReleaseComObject(object o)
+    {
+        try { if (o != null) Marshal.ReleaseComObject(o); } catch (Exception) { }
+    }
+
+    // ---------- Media Foundation ----------
+
+    [DllImport("mfplat.dll", ExactSpelling = true)]
+    static extern int MFStartup(int version, int dwFlags);
+
+    [DllImport("mfplat.dll", ExactSpelling = true)]
+    static extern int MFShutdown();
+
+    [DllImport("mfplat.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    static extern int MFCreateSinkWriterFromURL(string pwszOutputURL, IntPtr pByteStream,
+                                                IntPtr pAttributes, out IMFSinkWriter ppSinkWriter);
+
+    [DllImport("mfplat.dll", ExactSpelling = true)]
+    static extern int MFCreateMediaType(out IMFMediaType ppMFType);
+
+    [DllImport("mfplat.dll", ExactSpelling = true)]
+    static extern int MFCreateMemoryBuffer(uint cbMaxLength, out IMFMediaBuffer ppBuffer);
+
+    [DllImport("mfplat.dll", ExactSpelling = true)]
+    static extern int MFCreateSample(out IMFSample ppIMFSample);
+
+    static readonly Guid MF_MT_MAJOR_TYPE = new Guid(0x48eba18e, 0xf8c9, 0x4687, 0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f);
+    static readonly Guid MF_MT_SUBTYPE = new Guid(0xf7e34c9a, 0x42e8, 0x4714, 0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5);
+    static readonly Guid MF_MT_AVG_BITRATE = new Guid(0x20332624, 0xfb0d, 0x4d9e, 0xbd, 0x0d, 0xcb, 0xf6, 0x78, 0x6c, 0x10, 0x2e);
+    static readonly Guid MF_MT_INTERLACE_MODE = new Guid(0xe2724bb8, 0xe676, 0x4806, 0xb4, 0xb2, 0xa8, 0xd6, 0xef, 0xb4, 0x4c, 0xcd);
+    static readonly Guid MF_MT_FRAME_SIZE = new Guid(0x1652c33d, 0xd6b2, 0x4012, 0xb8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xa3, 0x7d);
+    static readonly Guid MF_MT_FRAME_RATE = new Guid(0xc459a2e8, 0x3d2c, 0x4e44, 0xb1, 0x32, 0xfe, 0xe5, 0x15, 0x6c, 0x7b, 0xb0);
+    static readonly Guid MF_MT_DEFAULT_STRIDE = new Guid(0x644b4e48, 0x1e02, 0x4516, 0xb0, 0xeb, 0xc0, 0x1c, 0xa9, 0xd4, 0x9a, 0xc6);
+    static readonly Guid MF_MT_ALL_SAMPLES_INDEPENDENT = new Guid(0xc9173739, 0x5e56, 0x461c, 0xb7, 0x13, 0x46, 0xfb, 0x99, 0x1c, 0xb9, 0x5f);
+    static readonly Guid MF_MT_MPEG2_PROFILE = new Guid(0xad76a80b, 0x2d5c, 0x4e0b, 0xb3, 0x75, 0x64, 0xe5, 0x20, 0x13, 0x70, 0x36);
+
+    static readonly Guid MFMediaType_Video = new Guid(0x73646976, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+    static readonly Guid MFVideoFormat_H264 = new Guid(0x34363248, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+    static readonly Guid MFVideoFormat_RGB32 = new Guid(0x00000016, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+}
+
+// ---------- COM 声明 ----------
+
+[ComImport, Guid("2CD2D921-C447-44A7-A13C-4ADABFC247E3"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMFAttributes
+{
+    void GetItem(IntPtr guidKey, IntPtr pValue);
+    void GetItemType(IntPtr guidKey, IntPtr pType);
+    void CompareItem(IntPtr guidKey, IntPtr value, IntPtr pbResult);
+    void Compare(IntPtr pTheirs, int matchType, IntPtr pbResult);
+    void GetUINT32(IntPtr guidKey, IntPtr punValue);
+    void GetUINT64(IntPtr guidKey, IntPtr punValue);
+    void GetDouble(IntPtr guidKey, IntPtr pfValue);
+    void GetGUID(IntPtr guidKey, IntPtr pguidValue);
+    void GetStringLength(IntPtr guidKey, IntPtr pcchLength);
+    void GetString(IntPtr guidKey, IntPtr pwszValue, uint cchBufSize, IntPtr pcchLength);
+    void GetAllocatedString(IntPtr guidKey, IntPtr ppwszValue, IntPtr pcchLength);
+    void GetBlobSize(IntPtr guidKey, IntPtr pcbBlobSize);
+    void GetBlob(IntPtr guidKey, IntPtr pBuf, uint cbBufSize, IntPtr pcbBlobSize);
+    void GetAllocatedBlob(IntPtr guidKey, IntPtr ppBuf, IntPtr pcbSize);
+    void GetUnknown(IntPtr guidKey, IntPtr riid, IntPtr ppv);
+    void SetItem(IntPtr guidKey, IntPtr value);
+    void DeleteItem(IntPtr guidKey);
+    void DeleteAllItems();
+    void SetUINT32([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, uint unValue);
+    void SetUINT64([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, ulong unValue);
+    void SetDouble([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, double fValue);
+    void SetGUID([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, [MarshalAs(UnmanagedType.LPStruct)] Guid guidValue);
+    void SetString([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, [MarshalAs(UnmanagedType.LPWStr)] string wszValue);
+    void SetBlob(IntPtr guidKey, IntPtr pBuf, uint cbBufSize);
+    void SetUnknown(IntPtr guidKey, IntPtr pUnknown);
+    void LockStore();
+    void UnlockStore();
+    void GetCount(IntPtr pcItems);
+    void GetItemByIndex(uint unIndex, IntPtr pguidKey, IntPtr pValue);
+    void CopyAllItems(IntPtr pDest);
+}
+
+[ComImport, Guid("44AE0FA8-EA31-4109-8D2E-4CAE4997C555"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMFMediaType : IMFAttributes
+{
+    new void GetItem(IntPtr guidKey, IntPtr pValue);
+    new void GetItemType(IntPtr guidKey, IntPtr pType);
+    new void CompareItem(IntPtr guidKey, IntPtr value, IntPtr pbResult);
+    new void Compare(IntPtr pTheirs, int matchType, IntPtr pbResult);
+    new void GetUINT32(IntPtr guidKey, IntPtr punValue);
+    new void GetUINT64(IntPtr guidKey, IntPtr punValue);
+    new void GetDouble(IntPtr guidKey, IntPtr pfValue);
+    new void GetGUID(IntPtr guidKey, IntPtr pguidValue);
+    new void GetStringLength(IntPtr guidKey, IntPtr pcchLength);
+    new void GetString(IntPtr guidKey, IntPtr pwszValue, uint cchBufSize, IntPtr pcchLength);
+    new void GetAllocatedString(IntPtr guidKey, IntPtr ppwszValue, IntPtr pcchLength);
+    new void GetBlobSize(IntPtr guidKey, IntPtr pcbBlobSize);
+    new void GetBlob(IntPtr guidKey, IntPtr pBuf, uint cbBufSize, IntPtr pcbBlobSize);
+    new void GetAllocatedBlob(IntPtr guidKey, IntPtr ppBuf, IntPtr pcbSize);
+    new void GetUnknown(IntPtr guidKey, IntPtr riid, IntPtr ppv);
+    new void SetItem(IntPtr guidKey, IntPtr value);
+    new void DeleteItem(IntPtr guidKey);
+    new void DeleteAllItems();
+    new void SetUINT32([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, uint unValue);
+    new void SetUINT64([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, ulong unValue);
+    new void SetDouble([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, double fValue);
+    new void SetGUID([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, [MarshalAs(UnmanagedType.LPStruct)] Guid guidValue);
+    new void SetString([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, [MarshalAs(UnmanagedType.LPWStr)] string wszValue);
+    new void SetBlob(IntPtr guidKey, IntPtr pBuf, uint cbBufSize);
+    new void SetUnknown(IntPtr guidKey, IntPtr pUnknown);
+    new void LockStore();
+    new void UnlockStore();
+    new void GetCount(IntPtr pcItems);
+    new void GetItemByIndex(uint unIndex, IntPtr pguidKey, IntPtr pValue);
+    new void CopyAllItems(IntPtr pDest);
+    void GetMajorType(IntPtr pguidMajorType);
+    void IsCompressedFormat(IntPtr pfCompressed);
+    void IsEqual(IntPtr pIMediaType, IntPtr pdwFlags);
+    void GetRepresentation(IntPtr guidRepresentation, IntPtr ppvRepresentation);
+    void FreeRepresentation(IntPtr guidRepresentation, IntPtr pvRepresentation);
+}
+
+[ComImport, Guid("045FA593-8799-42B8-BC8D-8968C6453507"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMFMediaBuffer
+{
+    void Lock(out IntPtr ppbBuffer, out uint pcbMaxLength, out uint pcbCurrentLength);
+    void Unlock();
+    void GetCurrentLength(out uint pcbCurrentLength);
+    void SetCurrentLength(uint cbCurrentLength);
+    void GetMaxLength(out uint pcbMaxLength);
+}
+
+[ComImport, Guid("C40A00F2-B93A-4D80-AE8C-5AE634DFED1E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMFSample : IMFAttributes
+{
+    new void GetItem(IntPtr guidKey, IntPtr pValue);
+    new void GetItemType(IntPtr guidKey, IntPtr pType);
+    new void CompareItem(IntPtr guidKey, IntPtr value, IntPtr pbResult);
+    new void Compare(IntPtr pTheirs, int matchType, IntPtr pbResult);
+    new void GetUINT32(IntPtr guidKey, IntPtr punValue);
+    new void GetUINT64(IntPtr guidKey, IntPtr punValue);
+    new void GetDouble(IntPtr guidKey, IntPtr pfValue);
+    new void GetGUID(IntPtr guidKey, IntPtr pguidValue);
+    new void GetStringLength(IntPtr guidKey, IntPtr pcchLength);
+    new void GetString(IntPtr guidKey, IntPtr pwszValue, uint cchBufSize, IntPtr pcchLength);
+    new void GetAllocatedString(IntPtr guidKey, IntPtr ppwszValue, IntPtr pcchLength);
+    new void GetBlobSize(IntPtr guidKey, IntPtr pcbBlobSize);
+    new void GetBlob(IntPtr guidKey, IntPtr pBuf, uint cbBufSize, IntPtr pcbBlobSize);
+    new void GetAllocatedBlob(IntPtr guidKey, IntPtr ppBuf, IntPtr pcbSize);
+    new void GetUnknown(IntPtr guidKey, IntPtr riid, IntPtr ppv);
+    new void SetItem(IntPtr guidKey, IntPtr value);
+    new void DeleteItem(IntPtr guidKey);
+    new void DeleteAllItems();
+    new void SetUINT32([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, uint unValue);
+    new void SetUINT64([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, ulong unValue);
+    new void SetDouble([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, double fValue);
+    new void SetGUID([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, [MarshalAs(UnmanagedType.LPStruct)] Guid guidValue);
+    new void SetString([MarshalAs(UnmanagedType.LPStruct)] Guid guidKey, [MarshalAs(UnmanagedType.LPWStr)] string wszValue);
+    new void SetBlob(IntPtr guidKey, IntPtr pBuf, uint cbBufSize);
+    new void SetUnknown(IntPtr guidKey, IntPtr pUnknown);
+    new void LockStore();
+    new void UnlockStore();
+    new void GetCount(IntPtr pcItems);
+    new void GetItemByIndex(uint unIndex, IntPtr pguidKey, IntPtr pValue);
+    new void CopyAllItems(IntPtr pDest);
+    void GetSampleFlags(out uint pdwSampleFlags);
+    void SetSampleFlags(uint dwSampleFlags);
+    void GetSampleTime(out long phnsSampleTime);
+    void SetSampleTime(long hnsSampleTime);
+    void GetSampleDuration(out long phnsSampleDuration);
+    void SetSampleDuration(long hnsSampleDuration);
+    void GetBufferCount(out uint pdwBufferCount);
+    void GetBufferByIndex(uint dwIndex, out IMFMediaBuffer ppBuffer);
+    void ConvertToContiguousBuffer(out IMFMediaBuffer ppBuffer);
+    void AddBuffer(IMFMediaBuffer pBuffer);
+    void RemoveBufferByIndex(uint dwIndex);
+    void RemoveAllBuffers();
+    void GetTotalLength(out uint pcbTotalLength);
+    void CopyToBuffer(IMFMediaBuffer pBuffer);
+}
+
+[ComImport, Guid("3137F1CD-FE5E-4805-A5D8-FB477448CB3D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMFSinkWriter
+{
+    void AddStream(IMFMediaType pTargetMediaType, out uint pdwStreamIndex);
+    void SetInputMediaType(uint dwStreamIndex, IMFMediaType pInputMediaType, IntPtr pEncodingParameters);
+    void BeginWriting();
+    void WriteSample(uint dwStreamIndex, IMFSample pSample);
+    void SendStreamTick(uint dwStreamIndex, long llTimestamp);
+    void PlaceMarker(uint dwStreamIndex, IntPtr pvContext);
+    void NotifyEndOfSegment(uint dwStreamIndex);
+    void Flush(uint dwStreamIndex);
+    void FinalizeWriter();
+    void GetServiceForStream(uint dwStreamIndex, [MarshalAs(UnmanagedType.LPStruct)] Guid guidService,
+                             [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IntPtr ppvObject);
+    void GetStatistics(uint dwStreamIndex, IntPtr pStats);
+}
