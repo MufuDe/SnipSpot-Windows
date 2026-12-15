@@ -463,7 +463,8 @@ class CaptureForm : Form
 
     // ---------- 工具栏 ----------
 
-    /// <summary>空格：收起/展开操作栏。收起时把当前选区内容冻结成一张图，之后拖动就是拖这张图</summary>
+    /// <summary>空格：收起/展开操作栏。已有标注时把选区内容冻结成一张图，之后拖动就是拖这张图；
+    /// 没有任何标注时不冻结，拖动就是重新框一块（和按空格之前一致）。</summary>
     void ToggleToolbar()
     {
         if (textBox != null) CommitText();
@@ -472,7 +473,7 @@ class CaptureForm : Form
         {
             frozen?.Dispose();
             frozen = null;
-            if (!selecting && sel.Width > 4 && sel.Height > 4) frozen = BuildBitmap();
+            if (!selecting && sel.Width > 4 && sel.Height > 4 && anns.Count > 0) frozen = BuildBitmap();
         }
         else
         {
