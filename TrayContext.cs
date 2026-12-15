@@ -15,6 +15,7 @@ class TrayContext : ApplicationContext
     const int HK_CaptureCopy = 2;
     const int HK_Pin = 3;
     const int HK_Perspective = 4;
+    const int HK_Scroll = 5;
 
     public TrayContext()
     {
@@ -56,6 +57,7 @@ class TrayContext : ApplicationContext
 
         menu.Items.Add(Item("截屏", "F1", (s, e) => StartCapture()));
         menu.Items.Add(Item("截屏并自动复制", "Ctrl+F1", (s, e) => StartCapture(copy: true)));
+        menu.Items.Add(Item("滚动截屏…", "Ctrl+Shift+S", (s, e) => StartScroll()));
         menu.Items.Add(Item("四点透视校正…", "Ctrl+Shift+P", (s, e) => StartPerspective()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("贴图", "F3", (s, e) => PinClipboard()));
@@ -73,7 +75,7 @@ class TrayContext : ApplicationContext
             catch (Exception) { }
         }));
         menu.Items.Add(Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.1.0\n\n截图 / 标注 / 贴图 / 四点透视校正\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.2.0\n\n截图 / 标注 / 贴图 / 四点透视校正\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("退出", "", (s, e) =>
@@ -83,6 +85,7 @@ class TrayContext : ApplicationContext
             hotKeys.Unregister(HK_CaptureCopy);
             hotKeys.Unregister(HK_Pin);
             hotKeys.Unregister(HK_Perspective);
+            hotKeys.Unregister(HK_Scroll);
             ExitThread();
         }));
         return menu;
@@ -104,6 +107,7 @@ class TrayContext : ApplicationContext
         if (!hotKeys.Register(HK_CaptureCopy, Native.MOD_CONTROL, Keys.F1)) fails.Add("Ctrl+F1");
         if (!hotKeys.Register(HK_Pin, 0, Keys.F3)) fails.Add("F3");
         if (!hotKeys.Register(HK_Perspective, Native.MOD_CONTROL | Native.MOD_SHIFT, Keys.P)) fails.Add("Ctrl+Shift+P");
+        if (!hotKeys.Register(HK_Scroll, Native.MOD_CONTROL | Native.MOD_SHIFT, Keys.S)) fails.Add("Ctrl+Shift+S");
         if (fails.Count > 0)
             Balloon("部分快捷键被占用", "注册失败：" + string.Join(" / ", fails) + "，可以继续用托盘菜单");
     }
@@ -116,6 +120,7 @@ class TrayContext : ApplicationContext
             case HK_CaptureCopy: StartCapture(copy: true); break;
             case HK_Pin: PinClipboard(); break;
             case HK_Perspective: StartPerspective(); break;
+            case HK_Scroll: StartScroll(); break;
         }
     }
 
@@ -137,6 +142,16 @@ class TrayContext : ApplicationContext
         var target = forms.FirstOrDefault(f => f.Bounds.Contains(cursor)) ?? forms.FirstOrDefault();
         target?.Activate();
         target?.Focus();
+    }
+
+    void StartScroll()
+    {
+        if (ScrollForm.Open.Count > 0) return;
+        ScrollForm.Toast = msg => { if (Config.Hints) Balloon("滚动截屏", msg); };
+        var f = new ScrollForm();
+        f.Show();
+        f.Activate();
+        f.Focus();
     }
 
     void StartPerspective()
