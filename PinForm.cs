@@ -40,6 +40,8 @@ class PinForm : Form
         TopMost = true;
         ShowInTaskbar = false;
         DoubleBuffered = false;
+        // 贴图是"按像素"贴出来的，跨屏换 DPI 不该被 WinForms 自动缩放
+        AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.Fuchsia;   // 分层窗口下不可见，只为了不闪白
         KeyPreview = true;
         Group = CurrentGroup;
@@ -129,6 +131,53 @@ class PinForm : Form
         }
     }
 
+    // ---------- 跨屏 ----------
+
+    const int WM_DPICHANGED = 0x02E0;
+
+    /// <summary>
+    /// 拖到缩放比例不同的另一块屏时，系统会发 WM_DPICHANGED 并建议一个新矩形。
+    /// 贴图是按图片像素画的，跟着系统缩放会突然变大变小，所以这里无视建议矩形，
+    /// 只把"图片左上角"钉住（换屏前在哪就还在哪），重新按自己的像素尺寸铺一遍。
+    /// </summary>
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_DPICHANGED)
+        {
+            var anchor = ImageTopLeft;
+            LayoutNow();
+            Location = new Point(anchor.X - Pad, anchor.Y - Pad);
+            Render();
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    /// <summary>整张贴图被拖到所有屏幕之外时，拽回离它最近的那块屏，避免"找不回来"</summary>
+    void KeepOnScreen()
+    {
+        var r = new Rectangle(ImageTopLeft, ImageSize);
+        var screens = Screen.AllScreens;
+        if (screens.Any(sc => sc.WorkingArea.IntersectsWith(r))) return;
+
+        Screen best = screens[0];
+        long bestDist = long.MaxValue;
+        foreach (var sc in screens)
+        {
+            var wa = sc.WorkingArea;
+            long dx = Math.Max(0, Math.Max(wa.Left - r.Right, r.Left - wa.Right));
+            long dy = Math.Max(0, Math.Max(wa.Top - r.Bottom, r.Top - wa.Bottom));
+            long d = dx * dx + dy * dy;
+            if (d < bestDist) { bestDist = d; best = sc; }
+        }
+        var w = best.WorkingArea;
+        // 只把一头拉回可见区（留 40px），其余保持贴着边缘的姿态
+        int x = Math.Max(w.Left - r.Width + 40, Math.Min(w.Right - 40, r.X));
+        int y = Math.Max(w.Top - r.Height + 40, Math.Min(w.Bottom - 40, r.Y));
+        Location = new Point(x - Pad, y - Pad);
+        Render();
+    }
+
     // ---------- 交互 ----------
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -160,7 +209,9 @@ class PinForm : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (!dragging) return;
         dragging = false;
+        KeepOnScreen();
     }
 
     protected override void OnMouseDoubleClick(MouseEventArgs e)
