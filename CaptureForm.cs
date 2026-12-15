@@ -878,7 +878,9 @@ class CaptureForm : Form
 
         if (draggingSel)
         {
-            sel = Renderer.Norm(dragStart, p);
+            var snapped = SnapDragPoint(p);
+            sel = Renderer.Norm(dragStart, snapped);
+            sel = SnapWholeWindow(sel, p);
             Invalidate();
             return;
         }
@@ -1131,6 +1133,43 @@ class CaptureForm : Form
             if (!tiny) anns.Add(d);
             Invalidate();
         }
+    }
+
+    /// <summary>拖动时把鼠标点吸到（别的程序的）窗口角/边上，方便精确套住一个窗口</summary>
+    Point SnapDragPoint(Point p)
+    {
+        var win = WindowRectAtClient(p);
+        if (win.IsEmpty) return p;
+        const int near = 14;
+        int x = p.X, y = p.Y;
+        if (Math.Abs(x - win.Left) <= near) x = win.Left;
+        else if (Math.Abs(x - (win.Right - 1)) <= near) x = win.Right - 1;
+        if (Math.Abs(y - win.Top) <= near) y = win.Top;
+        else if (Math.Abs(y - (win.Bottom - 1)) <= near) y = win.Bottom - 1;
+        return new Point(x, y);
+    }
+
+    /// <summary>四条边都已经贴到同一个窗口上时，直接把框对齐成整窗</summary>
+    Rectangle SnapWholeWindow(Rectangle r, Point p)
+    {
+        var win = WindowRectAtClient(p);
+        if (win.IsEmpty || r.Width < 4 || r.Height < 4) return r;
+        const int tolerance = 10;
+        bool snapL = Math.Abs(r.Left - win.Left) <= tolerance;
+        bool snapT = Math.Abs(r.Top - win.Top) <= tolerance;
+        bool snapR = Math.Abs(r.Right - (win.Right - 1)) <= tolerance;
+        bool snapB = Math.Abs(r.Bottom - (win.Bottom - 1)) <= tolerance;
+        if (!(snapL && snapT && snapR && snapB)) return r;
+        var snapped = new Rectangle(win.Left, win.Top, win.Width, win.Height);
+        return Rectangle.Intersect(snapped, ClientRectangle);
+    }
+
+    Rectangle WindowRectAtClient(Point p)
+    {
+        var abs = new Point(virtualRect.Left + p.X, virtualRect.Top + p.Y);
+        var win = Native.WindowRectAt(abs);
+        if (win.IsEmpty) return Rectangle.Empty;
+        return new Rectangle(win.X - virtualRect.Left, win.Y - virtualRect.Top, win.Width, win.Height);
     }
 
     void UpdateHover(Point p)

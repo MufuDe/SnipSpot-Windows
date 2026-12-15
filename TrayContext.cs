@@ -36,6 +36,11 @@ class TrayContext : ApplicationContext
         };
         tray.DoubleClick += (s, e) => StartCapture();
 
+        RecordingForm.StatusSink = msg =>
+        {
+            try { tray.Text = msg.Length > 63 ? msg.Substring(0, 63) : msg; } catch (Exception) { }
+        };
+
         hotKeys = new HotKeyWindow(OnHotKey);
         RegisterHotKeys();
 
@@ -91,7 +96,7 @@ class TrayContext : ApplicationContext
             micItem.Checked = Config.RecordMic;
             Config.Save();
             if (Config.Hints)
-                Balloon("录制声音", Config.RecordMic ? "下次录制会带上麦克风（系统声音 0.4.3 再加）" : "已改成静音录制");
+                Balloon("录制声音", Config.RecordMic ? "下次录制会带上麦克风（系统声音在下面单独一项）" : "已改成静音录制");
         };
         menu.Items.Add(micItem);
         var sysItem = new ToolStripMenuItem("录制时录系统声音（电脑里放的声音）") { Checked = Config.RecordSystem };
@@ -104,6 +109,15 @@ class TrayContext : ApplicationContext
                 Balloon("录制声音", Config.RecordSystem ? "下次录制会带上系统声音（和麦克风一起混进同一条音轨）" : "已关闭系统声音");
         };
         menu.Items.Add(sysItem);
+
+        var cdItem = new ToolStripMenuItem("录制前 3 秒倒计时") { Checked = Config.RecordCountdown };
+        cdItem.Click += (s, e) =>
+        {
+            Config.RecordCountdown = !Config.RecordCountdown;
+            cdItem.Checked = Config.RecordCountdown;
+            Config.Save();
+        };
+        menu.Items.Add(cdItem);
         menu.Items.Add(Item("打开视频文件夹", "", (s, e) =>
         {
             try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Recorder.VideosDir + "\"") { UseShellExecute = true }); }
@@ -171,7 +185,7 @@ class TrayContext : ApplicationContext
             catch (Exception) { }
         }));
         menu.Items.Add(Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.4.1\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.4.5\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("退出", "", (s, e) => Quit()));

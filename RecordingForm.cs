@@ -49,8 +49,11 @@ class RecordingForm : Form
     readonly Label time;
     readonly Button pauseBtn;
     readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 200 };
+    readonly HotKeyWindow escKeys;
 
     public static Action<string> Recorder_Toast;
+    /// <summary>托盘气泡文字（外面接 NotifyIcon.Text）</summary>
+    public static Action<string> StatusSink;
 
     public RecordingForm(RecordingSession session)
     {
@@ -61,7 +64,7 @@ class RecordingForm : Form
         StartPosition = FormStartPosition.Manual;
         BackColor = Color.FromArgb(30, 31, 35);
         DoubleBuffered = true;
-        Size = new Size(276, 46);
+        Size = new Size(344, 46);
 
         var r = session.Rect;
         int x = r.Left + (r.Width - Width) / 2;
@@ -116,8 +119,29 @@ class RecordingForm : Form
         stop.Click += (s, e) => Recorder.Stop();
         Controls.Add(stop);
 
+        var escHint = new Label
+        {
+            Text = "ESC 停止",
+            ForeColor = Color.FromArgb(170, 172, 180),
+            Font = new Font("Microsoft YaHei UI", 8f),
+            AutoSize = false,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Bounds = new Rectangle(270, 0, 70, 46)
+        };
+        Controls.Add(escHint);
+
         border = new RecordBorderForm(r);
         border.Show();
+
+        // 录制期间抢一下 ESC：不用点窗口也能停
+        try
+        {
+            escKeys = new HotKeyWindow(id => { if (Recorder.IsRecording) Recorder.Stop(); });
+            escKeys.Register(1, 0, Keys.Escape);
+        }
+        catch (Exception) { }
+
+        SetStatus("SnipSpot · 录制中 00:00（ESC 停止）");
 
         session.TimeChanged += OnTime;
         session.Finished += OnFinished;
@@ -142,6 +166,7 @@ class RecordingForm : Form
             {
                 if (IsDisposed) return;
                 time.Text = Fmt(t);
+                SetStatus("SnipSpot · 录制中 " + Fmt(t) + "（ESC 停止）");
             }));
         }
         catch (Exception) { }
@@ -194,6 +219,11 @@ class RecordingForm : Form
         g.FillEllipse(dot, 14, Height / 2 - 5, 10, 10);
     }
 
+    static void SetStatus(string msg)
+    {
+        try { StatusSink?.Invoke(msg); } catch (Exception) { }
+    }
+
     internal static GraphicsPath Round(RectangleF r, float radius)
     {
         var path = new GraphicsPath();
@@ -210,6 +240,8 @@ class RecordingForm : Form
     {
         base.OnFormClosed(e);
         tick.Stop();
+        try { escKeys?.Unregister(1); } catch (Exception) { }
+        SetStatus("SnipSpot（F1 截屏 · F3 贴图）");
         try { border.Close(); } catch (Exception) { }
         session.TimeChanged -= OnTime;
         session.Finished -= OnFinished;
