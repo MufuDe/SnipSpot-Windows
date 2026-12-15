@@ -85,6 +85,12 @@ class RecordingSession
     public Bitmap Thumbnail;          // 第一帧缩略图，结束窗用来做预览
     public bool HasAudio { get; private set; }
     AudioCapture mic;
+    SystemAudioCapture sysAudio;
+    AudioMixer mixer;
+    readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+
+    /// <summary>已录制的时长（不含暂停），音轨按这个时钟匀速出声</summary>
+    long RecordedTicks => clock.Elapsed.Ticks - System.Threading.Volatile.Read(ref pauseOffset);
     public TimeSpan Duration { get; private set; }
     public long FileBytes { get; private set; }
     public event Action<TimeSpan> TimeChanged;
@@ -125,10 +131,16 @@ class RecordingSession
         }
     }
 
+    static void Toast(string msg)
+    {
+        try { RecordingForm.Recorder_Toast?.Invoke(msg); } catch (Exception) { }
+    }
+
     void Loop()
     {
         Mp4Writer writer = null;
-        var sw = Stopwatch.StartNew();
+        clock.Restart();
+        var sw = clock;
         long lastTime = 0;
         int frameIndex = 0;
         try
@@ -143,12 +155,27 @@ class RecordingSession
                     var err = mic.Error;
                     mic.Dispose();
                     mic = null;
-                    try { RecordingForm.Recorder_Toast?.Invoke("麦克风打不开（" + err + "），这条先录成静音视频"); }
-                    catch (Exception) { }
+                    Toast("麦克风打不开（" + err + "），这条先不录麦克风");
                 }
             }
-            HasAudio = mic != null;
-            writer = new Mp4Writer(path, width, height, this.fps, mic != null);
+            if (Config.RecordSystem)
+            {
+                sysAudio = new SystemAudioCapture(() => paused || stopping);
+                if (!sysAudio.Start())
+                {
+                    var err = sysAudio.Error;
+                    sysAudio.Dispose();
+                    sysAudio = null;
+                    Toast("系统声音打不开（" + err + "），这条先不录系统声音");
+                }
+            }
+            if (mic != null || sysAudio != null)
+            {
+                mixer = new AudioMixer(mic, sysAudio, () => RecordedTicks);
+                mixer.Start();
+            }
+            HasAudio = mixer != null;
+            writer = new Mp4Writer(path, width, height, this.fps, mixer != null);
 
             using var bmp = new Bitmap(width, height, PixelFormat.Format32bppRgb);
             using var g = Graphics.FromImage(bmp);
@@ -183,10 +210,10 @@ class RecordingSession
                     continue;
                 }
 
-                // 顺带把攒下的麦克风数据写进音轨
-                if (mic != null)
+                // 顺带把混好的声音写给音轨
+                if (mixer != null)
                 {
-                    while (mic.Queue.TryDequeue(out var pcm)) writer.WriteAudio(pcm);
+                    while (mixer.Out.TryDequeue(out var pcm)) writer.WriteAudio(pcm);
                 }
 
                 FlipIntoFrame(bmp, frame);
@@ -205,9 +232,9 @@ class RecordingSession
                 }
             }
 
-            if (mic != null)
+            if (mixer != null)
             {
-                while (mic.Queue.TryDequeue(out var pcm)) writer.WriteAudio(pcm);
+                while (mixer.Out.TryDequeue(out var pcm)) writer.WriteAudio(pcm);
             }
 
             if (lastTime == 0)
@@ -228,7 +255,9 @@ class RecordingSession
         }
         finally
         {
+            try { mixer?.Dispose(); } catch (Exception) { }
             try { mic?.Dispose(); } catch (Exception) { }
+            try { sysAudio?.Dispose(); } catch (Exception) { }
             try { writer?.Dispose(); } catch (Exception) { }
         }
     }
