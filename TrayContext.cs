@@ -84,6 +84,16 @@ class TrayContext : ApplicationContext
             Recorder.StartRegion();
         }));
         menu.Items.Add(Item("录制整个屏幕", "", (s, e) => StartRecordFull()));
+        var micItem = new ToolStripMenuItem("录制时录麦克风声音") { Checked = Config.RecordMic };
+        micItem.Click += (s, e) =>
+        {
+            Config.RecordMic = !Config.RecordMic;
+            micItem.Checked = Config.RecordMic;
+            Config.Save();
+            if (Config.Hints)
+                Balloon("录制声音", Config.RecordMic ? "下次录制会带上麦克风（系统声音 0.4.3 再加）" : "已改成静音录制");
+        };
+        menu.Items.Add(micItem);
         menu.Items.Add(Item("打开视频文件夹", "", (s, e) =>
         {
             try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Recorder.VideosDir + "\"") { UseShellExecute = true }); }

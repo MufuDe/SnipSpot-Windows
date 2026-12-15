@@ -158,7 +158,7 @@ class RecordingForm : Form
                 var duration = session.Duration;
                 var bytes = session.FileBytes;
                 Close();
-                new RecordResultForm(path, thumb, duration, bytes).Show();
+                new RecordResultForm(path, thumb, duration, bytes, session.HasAudio).Show();
             }));
         }
         catch (Exception) { }
@@ -223,7 +223,7 @@ class RecordResultForm : Form
 {
     readonly string path;
 
-    public RecordResultForm(string path, Bitmap thumb, TimeSpan duration, long bytes)
+    public RecordResultForm(string path, Bitmap thumb, TimeSpan duration, long bytes, bool hasAudio)
     {
         this.path = path;
         Text = "录制完成";
@@ -256,7 +256,8 @@ class RecordResultForm : Form
         var info = new Label
         {
             Text = "时长 " + (duration.TotalHours >= 1 ? ((int)duration.TotalHours) + ":" + duration.ToString("mm\\:ss") : duration.ToString("mm\\:ss"))
-                 + "    ·    " + (bytes / 1024.0 / 1024.0).ToString("0.0") + " MB    ·    H.264 MP4",
+                 + "    ·    " + (bytes / 1024.0 / 1024.0).ToString("0.0") + " MB    ·    H.264 MP4"
+                 + (hasAudio ? " + AAC 声音" : "（静音）"),
             ForeColor = Color.FromArgb(150, 152, 160),
             Font = new Font("Microsoft YaHei UI", 9f),
             Bounds = new Rectangle(16, 228, 428, 20)
