@@ -99,6 +99,76 @@ sealed class VideoMaskLayer
     }
 }
 
+/// <summary>
+/// 冻结（定格）：在某个时刻把画面停住若干秒。
+/// 它不叠在画面上，而是**拉长时间轴**——所以只能在导出时生效，预览按原片时间走。
+/// 音频对应位置补静音，保证音画不错位。
+/// </summary>
+sealed class VideoFreezeLayer
+{
+    /// <summary>定格哪一刻（原片时间，秒）</summary>
+    public double SrcSec = 1.0;
+    /// <summary>定格多久（秒）</summary>
+    public double Duration = 2.0;
+
+    public string Describe(double total)
+    {
+        var at = Math.Min(SrcSec, total);
+        return "定格 " + Duration.ToString("0.0") + "s  @ " + at.ToString("0.0") + "s";
+    }
+}
+
+/// <summary>把"输出时间"折回"原片时间"：定格段里输出在走、原片不动</summary>
+sealed class FreezeMap
+{
+    readonly List<(double src, double dur)> items = new List<(double, double)>();
+    /// <summary>定格总共多出来的时长（秒）</summary>
+    public double Extra { get; private set; }
+
+    public bool Any => items.Count > 0;
+
+    public FreezeMap(List<VideoFreezeLayer> layers, double trimStart, double trimEnd)
+    {
+        if (layers == null) return;
+        foreach (var l in layers.OrderBy(x => x.SrcSec))
+        {
+            double at = Math.Max(l.SrcSec, trimStart);
+            if (at > trimEnd + 0.001) continue;
+            double d = Math.Max(0, l.Duration);
+            if (d < 0.04) continue;
+            items.Add((at, d));
+            Extra += d;
+        }
+    }
+
+    /// <summary>输出时间（相对裁剪起点，秒）→ 原片绝对时间（秒）</summary>
+    public double SrcAt(double outSec, double trimStart, double speed)
+    {
+        if (speed <= 0) speed = 1;
+        double o = Math.Max(0, outSec);
+        double advanced = 0;      // 已经"播过"的原片秒数
+        foreach (var it in items)
+        {
+            double toFreeze = Math.Max(0, (it.src - trimStart) - advanced) / speed;
+            if (o <= toFreeze) return trimStart + advanced + o * speed;
+            o -= toFreeze;
+            advanced = Math.Max(0, it.src - trimStart);
+            if (o <= it.dur) return trimStart + advanced;    // 定格中：原片时间钉住
+            o -= it.dur;
+        }
+        return trimStart + advanced + o * speed;
+    }
+
+    /// <summary>原片时间走到 srcSec 时，应该已经补了多少秒静音</summary>
+    public double SilenceBefore(double srcSec)
+    {
+        double sum = 0;
+        foreach (var it in items)
+            if (it.src <= srcSec + 1e-6) sum += it.dur;
+        return sum;
+    }
+}
+
 static class VideoTextRenderer
 {
     const string Family = "Microsoft YaHei UI";

@@ -16,10 +16,11 @@ sealed class VideoEditorForm : Form
     readonly Button mp4Btn, gifBtn, closeBtn;
     readonly PictureBox preview;
     readonly TrackBar playhead;
-    readonly ListBox layerList, zoomList, maskList;
+    readonly ListBox layerList, zoomList, maskList, freezeList;
     readonly List<VideoTextLayer> layers = new List<VideoTextLayer>();
     readonly List<VideoZoomLayer> zooms = new List<VideoZoomLayer>();
     readonly List<VideoMaskLayer> masks = new List<VideoMaskLayer>();
+    readonly List<VideoFreezeLayer> freezes = new List<VideoFreezeLayer>();
     readonly System.Windows.Forms.Timer previewTimer;
     int previewGeneration;
     Bitmap previewBmp;
@@ -36,7 +37,7 @@ sealed class VideoEditorForm : Form
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(30, 31, 35);
-        ClientSize = new Size(820, 500);
+        ClientSize = new Size(820, 630);
         KeyPreview = true;
         TopMost = true;
 
@@ -155,6 +156,32 @@ sealed class VideoEditorForm : Form
         AddSmallButton("编辑", 612, 398, 92, EditMask);
         AddSmallButton("删除", 708, 398, 92, DeleteMask);
 
+        // ---- 定格（拉长时间轴，只在导出时生效）----
+        Controls.Add(new Label
+        {
+            Text = "定格（画面停住几秒，导出时生效）",
+            ForeColor = Color.FromArgb(180, 182, 190),
+            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+            Bounds = new Rectangle(516, 432, 280, 20)
+        });
+
+        freezeList = new ListBox
+        {
+            Bounds = new Rectangle(516, 452, 284, 72),
+            Font = new Font("Microsoft YaHei UI", 9f),
+            BackColor = Color.FromArgb(44, 46, 52),
+            ForeColor = Color.FromArgb(235, 235, 238),
+            BorderStyle = BorderStyle.None,
+            IntegralHeight = false
+        };
+        freezeList.SelectedIndexChanged += (s, e) => UpdateInfo();
+        freezeList.DoubleClick += (s, e) => EditFreeze();
+        Controls.Add(freezeList);
+
+        AddSmallButton("＋ 加定格", 516, 528, 92, AddFreeze);
+        AddSmallButton("编辑", 612, 528, 92, EditFreeze);
+        AddSmallButton("删除", 708, 528, 92, DeleteFreeze);
+
         // ---- 下：区间 / 倍速 / 进度 ----
         Controls.Add(MakeLabel("起点", 20, 372));
         startBox = MakeNum(this.duration, 0, 80, 372);
@@ -193,11 +220,11 @@ sealed class VideoEditorForm : Form
             Text = "",
             ForeColor = Color.FromArgb(150, 152, 160),
             Font = new Font("Microsoft YaHei UI", 9f),
-            Bounds = new Rectangle(20, 406, 780, 20)
+            Bounds = new Rectangle(20, 566, 780, 20)
         };
         Controls.Add(status);
 
-        bar = new ProgressBar { Bounds = new Rectangle(20, 430, 780, 10), Minimum = 0, Maximum = 100 };
+        bar = new ProgressBar { Bounds = new Rectangle(20, 590, 780, 10), Minimum = 0, Maximum = 100 };
         Controls.Add(bar);
 
         mp4Btn = MakeButton("导出 MP4", 20, Color.FromArgb(10, 132, 255), 110, ExportMp4);
@@ -281,7 +308,7 @@ sealed class VideoEditorForm : Form
             ForeColor = Color.White,
             BackColor = back,
             Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
-            Bounds = new Rectangle(x, 454, w, 32),
+            Bounds = new Rectangle(x, 612, w, 32),
             Cursor = Cursors.Hand
         };
         b.FlatAppearance.BorderSize = 0;
@@ -374,9 +401,10 @@ sealed class VideoEditorForm : Form
     void RefreshLayerHint()
     {
         if (status == null || busy) return;
-        status.Text = layers.Count == 0 && zooms.Count == 0 && masks.Count == 0
-            ? "还没有图层；右侧可以加文字 / 水印 / 放大 / 遮挡"
+        status.Text = layers.Count == 0 && zooms.Count == 0 && masks.Count == 0 && freezes.Count == 0
+            ? "还没有图层；右侧可以加文字 / 水印 / 放大 / 遮挡 / 定格"
             : "文字 " + layers.Count + " · 放大 " + zooms.Count + " · 遮挡 " + masks.Count +
+              (freezes.Count > 0 ? " · 定格 " + freezes.Count : "") +
               " · 当前预览 " + CurrentTime.ToString("0.0") + "s";
     }
 
@@ -512,6 +540,48 @@ sealed class VideoEditorForm : Form
         RebuildMaskList(Math.Min(i, masks.Count - 1));
     }
 
+    // ---------- 定格 ----------
+
+    void RebuildFreezeList(int select = -1)
+    {
+        freezeList.BeginUpdate();
+        freezeList.Items.Clear();
+        foreach (var f in freezes) freezeList.Items.Add(f.Describe(duration));
+        freezeList.EndUpdate();
+        if (select >= 0 && select < freezeList.Items.Count) freezeList.SelectedIndex = select;
+        UpdateInfo();
+    }
+
+    void AddFreeze()
+    {
+        var f = new VideoFreezeLayer
+        {
+            SrcSec = Math.Round(Math.Min(CurrentTime, Math.Max(0, duration - 0.2)), 1),
+            Duration = 2.0
+        };
+        using var dlg = new VideoFreezeLayerForm(f, duration);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        freezes.Add(f);
+        RebuildFreezeList(freezes.Count - 1);
+    }
+
+    void EditFreeze()
+    {
+        int i = freezeList.SelectedIndex;
+        if (i < 0 || i >= freezes.Count) return;
+        using var dlg = new VideoFreezeLayerForm(freezes[i], duration);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RebuildFreezeList(i);
+    }
+
+    void DeleteFreeze()
+    {
+        int i = freezeList.SelectedIndex;
+        if (i < 0 || i >= freezes.Count) return;
+        freezes.RemoveAt(i);
+        RebuildFreezeList(Math.Min(i, freezes.Count - 1));
+    }
+
     // ---------- 导出 ----------
 
     void UpdateInfo()
@@ -532,10 +602,11 @@ sealed class VideoEditorForm : Form
         var ls = new List<VideoTextLayer>(layers);
         var zs = new List<VideoZoomLayer>(zooms);
         var ms = new List<VideoMaskLayer>(masks);
+        var fs = new List<VideoFreezeLayer>(freezes);
         Run(async () =>
         {
             await Task.Run(() => VideoExporter.ExportMp4(path, dest, (double)startBox.Value, (double)endBox.Value,
-                                                         Speed, 30, p => Report(p, "正在导出 MP4"), () => cancelling, ls, zs, ms));
+                                                         Speed, 30, p => Report(p, "正在导出 MP4"), () => cancelling, ls, zs, ms, fs));
             if (!cancelling) Done(dest);
         });
     }
@@ -547,10 +618,11 @@ sealed class VideoEditorForm : Form
         var ls = new List<VideoTextLayer>(layers);
         var zs = new List<VideoZoomLayer>(zooms);
         var ms = new List<VideoMaskLayer>(masks);
+        var fs = new List<VideoFreezeLayer>(freezes);
         Run(async () =>
         {
             await Task.Run(() => VideoExporter.ExportGif(path, dest, (double)startBox.Value, (double)endBox.Value,
-                                                         Speed, 10, p => Report(p, "正在导出 GIF"), () => cancelling, ls, zs, ms));
+                                                         Speed, 10, p => Report(p, "正在导出 GIF"), () => cancelling, ls, zs, ms, fs));
             if (!cancelling) Done(dest);
         });
     }
@@ -584,7 +656,7 @@ sealed class VideoEditorForm : Form
     {
         startBox.Enabled = endBox.Enabled = speedBox.Enabled = on;
         mp4Btn.Enabled = gifBtn.Enabled = on;
-        layerList.Enabled = zoomList.Enabled = maskList.Enabled = on;
+        layerList.Enabled = zoomList.Enabled = maskList.Enabled = freezeList.Enabled = on;
         closeBtn.Text = on ? "关闭" : "取消";
     }
 
