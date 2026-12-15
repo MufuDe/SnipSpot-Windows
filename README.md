@@ -38,6 +38,13 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.4.4（2026-12-15）
+
+- 新：**录完能剪**。结果窗加了「编辑视频」→ `VideoEditorForm`：起点/终点掐头去尾、0.5×/1×/1.5×/2× 倍速，导出 MP4 或 GIF。
+- 重编码走 Media Foundation：`IMFSourceReader` 把自家 MP4 解成 RGB32 + PCM，再喂回 `IMFSinkWriter` 按新时间轴重编 H.264。倍速靠「按输出帧槽采样源帧」实现（2× 丢帧、0.5× 补帧），不是简单砍帧导致时长不对。
+- 倍速导出不带声音（免变调、免音画对不上），原速导出保留 AAC 音轨。
+- GIF 导出用自己写的 `GifEncoder`（中位切分 256 色调色板 + 标准 LZW），不依赖 ffmpeg、不增加体积；宽 480、10fps、最长 240 帧。
+
 ### 0.4.3（2026-12-15）
 
 - 新：**录制系统声音**。托盘「录制时录系统声音（电脑里放的声音）」，走 WASAPI 回环（`IAudioClient` + `AUDCLNT_STREAMFLAGS_LOOPBACK`），不用装虚拟声卡就能把电脑里正在放的声音录下来。

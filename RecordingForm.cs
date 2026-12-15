@@ -232,12 +232,12 @@ class RecordResultForm : Form
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(30, 31, 35);
-        ClientSize = new Size(460, 302);
+        ClientSize = new Size(524, 302);
         TopMost = true;
 
         var preview = new PictureBox
         {
-            Bounds = new Rectangle(16, 16, 428, 180),
+            Bounds = new Rectangle(16, 16, 492, 180),
             SizeMode = PictureBoxSizeMode.Zoom,
             BackColor = Color.FromArgb(18, 19, 22),
             Image = thumb != null ? new Bitmap(thumb) : null
@@ -249,7 +249,7 @@ class RecordResultForm : Form
             Text = Path.GetFileName(path),
             ForeColor = Color.FromArgb(235, 235, 238),
             Font = new Font("Microsoft YaHei UI", 9.5f),
-            Bounds = new Rectangle(16, 204, 428, 22)
+            Bounds = new Rectangle(16, 204, 492, 22)
         };
         Controls.Add(name);
 
@@ -260,11 +260,16 @@ class RecordResultForm : Form
                  + (hasAudio ? " + AAC 声音" : "（静音）"),
             ForeColor = Color.FromArgb(150, 152, 160),
             Font = new Font("Microsoft YaHei UI", 9f),
-            Bounds = new Rectangle(16, 228, 428, 20)
+            Bounds = new Rectangle(16, 228, 492, 20)
         };
         Controls.Add(info);
 
         int bx = 16;
+        bx = AddButton("编辑视频", bx, Color.FromArgb(88, 86, 214), () =>
+        {
+            try { new VideoEditorForm(path, duration).Show(); }
+            catch (Exception ex) { MessageBox.Show("打不开编辑器：" + ex.Message); }
+        });
         bx = AddButton("拷贝视频", bx, Color.FromArgb(10, 132, 255), () =>
         {
             try
@@ -305,12 +310,12 @@ class RecordResultForm : Form
             ForeColor = Color.White,
             BackColor = back,
             Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
-            Bounds = new Rectangle(x, 258, 104, 30),
+            Bounds = new Rectangle(x, 258, 92, 30),
             Cursor = Cursors.Hand
         };
         b.FlatAppearance.BorderSize = 0;
         b.Click += (s, e) => onClick();
         Controls.Add(b);
-        return x + 112;
+        return x + 98;
     }
 }
