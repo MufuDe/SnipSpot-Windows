@@ -219,21 +219,17 @@ class ScrollForm : Form
                 return;
             }
 
-            int overlap = Stitcher.FindOverlap(lastFrame, frame);
-            bool noNew = overlap >= frame.Height - 2;
+            // 画面几乎没变（到底了）——只看重叠行不够稳，闪烁的光标/滚动条会让重叠行对不上
+            double diff = Stitcher.DiffRatio(lastFrame, frame);
+            if (diff < 0.004) { Stall("已经到底了"); return; }
 
-            if (noNew)
-            {
-                stalls++;
-                if (autoMode && stalls >= 3) { Finish(); return; }
-                return;
-            }
-            if (overlap <= 0)
-            {
-                stalls++;
-                if (autoMode && stalls >= 8) { Finish(); return; }
-                return;
-            }
+            int overlap = Stitcher.FindOverlap(lastFrame, frame);
+            if (overlap >= frame.Height - 6) { Stall("已经到底了"); return; }
+
+            // 自动模式每一下滚轮都该滚不少，重叠太多说明页面已经滚不动了
+            int tooMuch = autoMode ? Math.Max(40, frame.Height / 8) : 8;
+            if (overlap > 0 && overlap > frame.Height - tooMuch) { Stall("快到底了"); return; }
+            if (overlap <= 0) { Stall("没匹配上上一帧"); return; }
             if (result.Height + (frame.Height - overlap) > MaxHeight)
             {
                 Finish();
@@ -260,6 +256,25 @@ class ScrollForm : Form
         finally
         {
             frame?.Dispose();
+        }
+    }
+
+    /// <summary>本次没拼出新内容：自动模式连续几次就收工，手动的交给人决定</summary>
+    void Stall(string reason)
+    {
+        stalls++;
+        if (autoMode)
+        {
+            UpdateHud(reason + "（" + stalls + "/3），马上收工…");
+            if (stalls >= 3) Finish();
+        }
+        else if (stalls == 3)
+        {
+            UpdateHud("没检测到新内容——再滚一下，或点「停止并编辑」");
+        }
+        else
+        {
+            UpdateHud(ProgressText);
         }
     }
 
@@ -421,6 +436,50 @@ static class Stitcher
         {
             if (da != null) prev.UnlockBits(da);
             if (db != null) next.UnlockBits(db);
+        }
+    }
+
+    /// <summary>两帧的差异比例（0~1）：抽样比较，用来判断「画面根本没动」</summary>
+    public static double DiffRatio(Bitmap a, Bitmap b)
+    {
+        if (a == null || b == null || a.Width != b.Width || a.Height != b.Height) return 1.0;
+        var rect = new Rectangle(0, 0, a.Width, a.Height);
+        BitmapData da = null, db = null;
+        try
+        {
+            da = a.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            db = b.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            int sa = da.Stride, sb = db.Stride;
+            int w = a.Width, h = a.Height;
+            var pa = new byte[sa * h];
+            var pb = new byte[sb * h];
+            Marshal.Copy(da.Scan0, pa, 0, pa.Length);
+            Marshal.Copy(db.Scan0, pb, 0, pb.Length);
+
+            int stepX = Math.Max(1, w / 160);
+            int stepY = Math.Max(1, h / 160);
+            long changed = 0, total = 0;
+            for (int y = 0; y < h; y += stepY)
+            {
+                int oa = y * sa, ob = y * sb;
+                for (int x = 0; x < w; x += stepX)
+                {
+                    int ia = oa + x * 4, ib = ob + x * 4;
+                    int d = Math.Abs(pa[ia] - pb[ib]) + Math.Abs(pa[ia + 1] - pb[ib + 1]) + Math.Abs(pa[ia + 2] - pb[ib + 2]);
+                    if (d > 24) changed++;
+                    total++;
+                }
+            }
+            return total == 0 ? 1.0 : changed / (double)total;
+        }
+        catch (Exception)
+        {
+            return 1.0;
+        }
+        finally
+        {
+            if (da != null) a.UnlockBits(da);
+            if (db != null) b.UnlockBits(db);
         }
     }
 
