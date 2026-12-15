@@ -94,6 +94,16 @@ class TrayContext : ApplicationContext
                 Balloon("录制声音", Config.RecordMic ? "下次录制会带上麦克风（系统声音 0.4.3 再加）" : "已改成静音录制");
         };
         menu.Items.Add(micItem);
+        var sysItem = new ToolStripMenuItem("录制时录系统声音（电脑里放的声音）") { Checked = Config.RecordSystem };
+        sysItem.Click += (s, e) =>
+        {
+            Config.RecordSystem = !Config.RecordSystem;
+            sysItem.Checked = Config.RecordSystem;
+            Config.Save();
+            if (Config.Hints)
+                Balloon("录制声音", Config.RecordSystem ? "下次录制会带上系统声音（和麦克风一起混进同一条音轨）" : "已关闭系统声音");
+        };
+        menu.Items.Add(sysItem);
         menu.Items.Add(Item("打开视频文件夹", "", (s, e) =>
         {
             try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Recorder.VideosDir + "\"") { UseShellExecute = true }); }
