@@ -12,7 +12,7 @@
     <AssemblyName>SnipSpot</AssemblyName>
     <RootNamespace>SnipSpot</RootNamespace>
     <ApplicationIcon>assets\snipspot.ico</ApplicationIcon>
-    <Version>0.3.9</Version>
+    <Version>0.3.10</Version>
     <AssemblyTitle>SnipSpot for Windows</AssemblyTitle>
     <Product>SnipSpot</Product>
     <Company>MufuDe</Company>

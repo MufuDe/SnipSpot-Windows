@@ -43,6 +43,7 @@ class CaptureForm : Form
     Rectangle toolbarRect;
     readonly List<(Rectangle rect, int action)> toolbarItems = new List<(Rectangle, int)>();
     bool toolbarHidden;
+    Bitmap frozen;                 // 隐藏操作栏后冻结的"这张图"，拖动时整张跟着走
     int hovered = -1;
 
     TextBox textBox;
@@ -206,9 +207,17 @@ class CaptureForm : Form
 
         var clip = g.Clip;
         g.SetClip(sel, CombineMode.Intersect);
-        var list = new List<Annotation>(anns);
-        if (drafting != null) list.Add(drafting);
-        Renderer.Draw(g, list, shot, sel);
+        if (frozen != null)
+        {
+            // 隐藏操作栏后：整块显示冻结的那张图，所以拖动时是"这张图"在动
+            g.DrawImage(frozen, sel);
+        }
+        else
+        {
+            var list = new List<Annotation>(anns);
+            if (drafting != null) list.Add(drafting);
+            Renderer.Draw(g, list, shot, sel);
+        }
         g.Clip = clip;
 
         using (var pen = new Pen(Color.FromArgb(0, 150, 255), 1.5f))
@@ -445,6 +454,27 @@ class CaptureForm : Form
     }
 
     // ---------- 工具栏 ----------
+
+    /// <summary>空格：收起/展开操作栏。收起时把当前选区内容冻结成一张图，之后拖动就是拖这张图</summary>
+    void ToggleToolbar()
+    {
+        if (textBox != null) CommitText();
+        if (drafting != null) { drafting = null; annotating = false; }
+        if (!toolbarHidden)
+        {
+            frozen?.Dispose();
+            frozen = null;
+            if (!selecting && sel.Width > 4 && sel.Height > 4) frozen = BuildBitmap();
+        }
+        else
+        {
+            frozen?.Dispose();
+            frozen = null;
+            LayoutToolbar();
+        }
+        toolbarHidden = !toolbarHidden;
+        Invalidate();
+    }
 
     void LayoutToolbar()
     {
@@ -708,6 +738,15 @@ class CaptureForm : Form
 
         if (selecting)
         {
+            // 还没开始截：在已有的框里按下去就是挪这个框（外面拖才是重新框）
+            if (sel.Width > 4 && sel.Height > 4 && sel.Contains(p))
+            {
+                movingSel = true;
+                moveFrom = p;
+                moveBase = sel;
+                Cursor = Cursors.SizeAll;
+                return;
+            }
             if (!hoverRect.IsEmpty && hoverMode != HoverMode.Free)
             {
                 pendingPick = true;      // 先不框，松手时若没拖动就截这个窗口
@@ -880,7 +919,14 @@ class CaptureForm : Form
         if (movingSel)
         {
             int dx = p.X - moveFrom.X, dy = p.Y - moveFrom.Y;
-            sel = new Rectangle(moveBase.X + dx, moveBase.Y + dy, moveBase.Width, moveBase.Height);
+            var next = new Rectangle(moveBase.X + dx, moveBase.Y + dy, moveBase.Width, moveBase.Height);
+            if (frozen != null)
+            {
+                int sx = next.X - sel.X, sy = next.Y - sel.Y;
+                if (sx != 0 || sy != 0)
+                    foreach (var a in anns) Renderer.Translate(a, sx, sy);
+            }
+            sel = next;
             LayoutToolbar();
             Invalidate();
             return;
@@ -1301,9 +1347,7 @@ class CaptureForm : Form
         // 空格收起/展开工具栏：走 ProcessCmdKey，避免被输入法或控件吃掉
         if (keyData == Keys.Space && textBox == null)
         {
-            toolbarHidden = !toolbarHidden;
-            if (!toolbarHidden) LayoutToolbar();
-            Invalidate();
+            ToggleToolbar();
             return true;
         }
         if (keyData == Keys.Tab && selecting)
@@ -1349,8 +1393,7 @@ class CaptureForm : Form
         }
         if (e.KeyCode == Keys.Space)
         {
-            toolbarHidden = !toolbarHidden;
-            Invalidate();
+            ToggleToolbar();
             e.SuppressKeyPress = true;
             return;
         }
@@ -1406,6 +1449,16 @@ class CaptureForm : Form
 
     public Bitmap BuildBitmap()
     {
+        if (frozen != null && sel.Width > 1 && sel.Height > 1)
+        {
+            var fb = new Bitmap(sel.Width, sel.Height);
+            using (var fg = Graphics.FromImage(fb))
+            {
+                fg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                fg.DrawImage(frozen, new Rectangle(0, 0, fb.Width, fb.Height));
+            }
+            return fb;
+        }
         var bounds = ClientRectangle;
         if (sel.Width > 1 && sel.Height > 1) bounds = sel;
         var bmp = new Bitmap(Math.Max(1, bounds.Width), Math.Max(1, bounds.Height));
