@@ -9,6 +9,8 @@ class CaptureForm : Form
     public static Action<string> Toast;
     /// <summary>「截屏并自动复制」用的单次开关，用完复位</summary>
     public static bool OneShotCopy;
+    /// <summary>「捕获上次区域」用：预先框好这块（屏幕绝对坐标），跳过框选</summary>
+    public static Rectangle PresetAbsolute = Rectangle.Empty;
 
     readonly Screen screen;
     readonly Bitmap shot;
@@ -55,7 +57,31 @@ class CaptureForm : Form
         KeyPreview = true;
         Cursor = Cursors.Cross;
         BackColor = Color.Black;
+
+        if (!PresetAbsolute.IsEmpty)
+        {
+            var local = new Rectangle(PresetAbsolute.X - sc.Bounds.X, PresetAbsolute.Y - sc.Bounds.Y,
+                                      PresetAbsolute.Width, PresetAbsolute.Height);
+            local.Intersect(ClientRectangle);
+            if (local.Width > 20 && local.Height > 20)
+            {
+                sel = local;
+                selecting = false;
+            }
+        }
+
         Open.Add(this);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (!selecting && sel.Width > 1)
+        {
+            LayoutToolbar();
+            Focus();
+            Invalidate();
+        }
     }
 
     protected override void OnClosed(EventArgs e)
@@ -505,6 +531,7 @@ class CaptureForm : Form
                 return;
             }
             selecting = false;
+            SaveLastRegion();
             bool autoCopy = Config.DirectCopy || OneShotCopy;
             OneShotCopy = false;
             if (autoCopy) { DoCopy(); return; }
@@ -537,6 +564,18 @@ class CaptureForm : Form
     }
 
     public bool modeEditing;
+
+    /// <summary>当前选区换算成屏幕绝对坐标</summary>
+    Rectangle ScreenRegion => new Rectangle(screen.Bounds.Left + sel.Left, screen.Bounds.Top + sel.Top,
+                                            sel.Width, sel.Height);
+
+    void SaveLastRegion()
+    {
+        var r = ScreenRegion;
+        if (r.Width <= 0 || r.Height <= 0) return;
+        Config.LastRegion = r;
+        Config.Save();
+    }
 
     void ExecuteToolbar(int action)
     {
@@ -686,6 +725,8 @@ class CaptureForm : Form
     {
         var bmp = BuildBitmap();
         var path = Config.SaveToHistory(bmp);
+        SaveLastRegion();
+        Config.RecordRecent(path, ScreenRegion.X, ScreenRegion.Y, 1f);
         Native.SetClipboardImage(bmp);
         Toast?.Invoke("已复制到剪贴板" + (path != null ? "（同时存进历史）" : ""));
         CloseAll();
@@ -694,7 +735,9 @@ class CaptureForm : Form
     void DoSave()
     {
         var bmp = BuildBitmap();
-        Config.SaveToHistory(bmp);
+        var path = Config.SaveToHistory(bmp);
+        SaveLastRegion();
+        Config.RecordRecent(path, ScreenRegion.X, ScreenRegion.Y, 1f);
         using var dlg = new SaveFileDialog
         {
             Filter = "PNG 图片|*.png|JPEG 图片|*.jpg",
@@ -715,8 +758,10 @@ class CaptureForm : Form
     void DoPin()
     {
         var bmp = BuildBitmap();
-        Config.SaveToHistory(bmp);
+        var path = Config.SaveToHistory(bmp);
+        SaveLastRegion();
         var pos = new Point(screen.Bounds.Left + sel.Left, screen.Bounds.Top + sel.Top);
+        Config.RecordRecent(path, pos.X, pos.Y, 1f);
         PinForm.Create(bmp, pos);
         CloseAll();
     }

@@ -2,6 +2,14 @@ using System.Text;
 
 namespace SnipSpot;
 
+class RecentItem
+{
+    public string Path;
+    public int X;
+    public int Y;
+    public float Zoom = 1f;
+}
+
 /// <summary>设置与历史目录（%APPDATA%\SnipSpot）</summary>
 static class Config
 {
@@ -15,6 +23,13 @@ static class Config
     public static bool DirectCopy { get; set; } = false;     // 框完直接复制，不弹工具栏
     public static int HistoryMax { get; set; } = 100;
     public static bool Hints { get; set; } = true;
+    /// <summary>截屏前等待秒数（0 = 立即）</summary>
+    public static int CaptureDelay { get; set; } = 0;
+    /// <summary>上次框选的区域（屏幕绝对坐标），用于「捕获上次区域」</summary>
+    public static Rectangle LastRegion { get; set; } = Rectangle.Empty;
+
+    /// <summary>最近捕获：文件路径 → 贴回去时的位置与缩放</summary>
+    public static readonly List<RecentItem> Recents = new List<RecentItem>();
 
     static Config()
     {
@@ -38,6 +53,26 @@ static class Config
                     case "pinShadow": PinShadow = kv[1].Trim() == "1"; break;
                     case "directCopy": DirectCopy = kv[1].Trim() == "1"; break;
                     case "hints": Hints = kv[1].Trim() == "1"; break;
+                    case "captureDelay":
+                        if (int.TryParse(kv[1].Trim(), out var dd) && dd >= 0) CaptureDelay = dd;
+                        break;
+                    case "lastRegion":
+                    {
+                        var p = kv[1].Trim().Split(',');
+                        if (p.Length == 4 && int.TryParse(p[0], out var x) && int.TryParse(p[1], out var y)
+                            && int.TryParse(p[2], out var w) && int.TryParse(p[3], out var h) && w > 0 && h > 0)
+                            LastRegion = new Rectangle(x, y, w, h);
+                        break;
+                    }
+                    case "recent":
+                    {
+                        var p = kv[1].Trim().Split('|');
+                        if (p.Length == 4 && int.TryParse(p[1], out var x) && int.TryParse(p[2], out var y)
+                            && float.TryParse(p[3], System.Globalization.NumberStyles.Float,
+                                              System.Globalization.CultureInfo.InvariantCulture, out var z))
+                            Recents.Add(new RecentItem { Path = p[0], X = x, Y = y, Zoom = z });
+                        break;
+                    }
                     case "historyMax":
                         if (int.TryParse(kv[1].Trim(), out var n) && n > 0) HistoryMax = n;
                         break;
@@ -52,14 +87,20 @@ static class Config
         try
         {
             Directory.CreateDirectory(Dir);
-            var lines = new[]
+            var lines = new List<string>
             {
                 "# SnipSpot for Windows",
                 "pinShadow=" + (PinShadow ? "1" : "0"),
                 "directCopy=" + (DirectCopy ? "1" : "0"),
                 "hints=" + (Hints ? "1" : "0"),
-                "historyMax=" + HistoryMax
+                "historyMax=" + HistoryMax,
+                "captureDelay=" + CaptureDelay
             };
+            if (LastRegion.Width > 0 && LastRegion.Height > 0)
+                lines.Add("lastRegion=" + LastRegion.X + "," + LastRegion.Y + "," + LastRegion.Width + "," + LastRegion.Height);
+            foreach (var r in Recents.TakeLast(40))
+                lines.Add("recent=" + r.Path + "|" + r.X + "|" + r.Y + "|" +
+                          r.Zoom.ToString(System.Globalization.CultureInfo.InvariantCulture));
             File.WriteAllLines(FilePath, lines, Encoding.UTF8);
         }
         catch (Exception) { }
@@ -95,6 +136,28 @@ static class Config
             }
         }
         catch (Exception) { }
+    }
+
+    /// <summary>记一条「最近捕获」，同一路径只留最新一条</summary>
+    public static void RecordRecent(string path, int x, int y, float zoom)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        Recents.RemoveAll(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+        Recents.Add(new RecentItem { Path = path, X = x, Y = y, Zoom = zoom });
+        while (Recents.Count > 40) Recents.RemoveAt(0);
+        Save();
+    }
+
+    /// <summary>最近 N 条（新的在前），只保留文件还在的</summary>
+    public static List<RecentItem> RecentList(int count)
+    {
+        var list = new List<RecentItem>();
+        foreach (var r in Enumerable.Reverse(Recents))
+        {
+            if (list.Count >= count) break;
+            if (File.Exists(r.Path)) list.Add(r);
+        }
+        return list;
     }
 
     public static int HistoryCount()

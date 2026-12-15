@@ -12,7 +12,7 @@ class SettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(460, 420);
+        ClientSize = new Size(470, 486);
         Font = new Font("Microsoft YaHei UI", 9f);
         BackColor = Color.FromArgb(250, 250, 250);
 
@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.2.0 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.3.0 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -79,15 +79,63 @@ class SettingsForm : Form
         num.ValueChanged += (s, e) => { Config.HistoryMax = (int)num.Value; Config.Save(); Config.Prune(); };
         Controls.Add(num);
 
+        Controls.Add(new Label
+        {
+            Text = "截屏前等待：",
+            Location = new Point(250, 182),
+            AutoSize = true
+        });
+        var delay = new ComboBox
+        {
+            Location = new Point(340, 178),
+            Width = 100,
+            DropDownStyle = ComboBoxStyle.DropDownList
+        };
+        delay.Items.AddRange(new object[] { "不等待", "3 秒", "5 秒", "10 秒", "30 秒" });
+        var delayValues = new[] { 0, 3, 5, 10, 30 };
+        int di = Array.IndexOf(delayValues, Config.CaptureDelay);
+        delay.SelectedIndex = di >= 0 ? di : 0;
+        delay.SelectedIndexChanged += (s2, e2) =>
+        {
+            Config.CaptureDelay = delayValues[Math.Max(0, delay.SelectedIndex)];
+            Config.Save();
+        };
+        Controls.Add(delay);
+
+        var btnClear = new Button
+        {
+            Text = "清空截屏历史",
+            Location = new Point(20, 214),
+            Size = new Size(130, 28)
+        };
+        btnClear.Click += (s2, e2) =>
+        {
+            if (MessageBox.Show("确定删除历史目录里的全部截图吗？", "清空截屏历史",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            int n = 0;
+            try
+            {
+                foreach (var f in new DirectoryInfo(Config.HistoryDir).GetFiles("*.png"))
+                {
+                    try { f.Delete(); n++; } catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+            Config.Recents.Clear();
+            Config.Save();
+            MessageBox.Show("已删除 " + n + " 张。", "SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+        Controls.Add(btnClear);
+
         var hotkeyBox = new GroupBox
         {
             Text = "全局快捷键",
-            Location = new Point(20, 212),
-            Size = new Size(420, 110)
+            Location = new Point(20, 254),
+            Size = new Size(430, 150)
         };
         hotkeyBox.Controls.Add(new Label
         {
-            Text = "F1            截屏\nCtrl + F1     截屏并自动复制\nF3            贴图（剪贴板）\nCtrl+Shift+P  四点透视校正",
+            Text = "F1              截屏\nCtrl + F1       截屏并自动复制\nAlt + F1        捕获上次区域\nF3              贴图（剪贴板）\nShift + F3      隐藏 / 显示所有贴图\nCtrl + F3       切换到另一贴图组\nCtrl+Shift+S    滚动截屏\nCtrl+Shift+P    四点透视校正",
             Location = new Point(12, 20),
             AutoSize = true,
             Font = new Font("Consolas", 9.5f)
@@ -97,7 +145,7 @@ class SettingsForm : Form
         var btnFolder = new Button
         {
             Text = "打开历史文件夹",
-            Location = new Point(20, 336),
+            Location = new Point(20, 424),
             Size = new Size(140, 30)
         };
         btnFolder.Click += (s, e) =>
@@ -110,7 +158,7 @@ class SettingsForm : Form
         var btnClose = new Button
         {
             Text = "关闭",
-            Location = new Point(360, 336),
+            Location = new Point(370, 424),
             Size = new Size(80, 30),
             DialogResult = DialogResult.OK
         };
