@@ -1,4 +1,4 @@
-SnipSpot for Windows 0.3.3
+SnipSpot for Windows 0.3.4
 作者：MufuDe   仓库：https://github.com/MufuDe/SnipSpot
 
 一、怎么开始用
@@ -24,6 +24,9 @@ SnipSpot for Windows 0.3.3
   Ctrl+S           另存为 PNG / JPG
   Ctrl+T           贴到屏幕上
   Ctrl+Z           撤销上一笔
+  拖已有的标注      整体挪位置（矩形/椭圆点边线，箭头画笔点线条，马赛克文字序号点里面）
+  Delete           删掉选中的那一笔
+  双击选区内空白    直接复制出图
   1 ~ 7            切换工具（矩形/椭圆/箭头/画笔/文字/马赛克/序号）
   空格             收起 / 展开工具栏
   拖动四角或边中点  改选区大小

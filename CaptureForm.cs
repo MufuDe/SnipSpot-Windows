@@ -56,6 +56,11 @@ class CaptureForm : Form
     bool cursorValid;
     bool loupeOn = true;            // 按住 Alt 临时关掉
 
+    // 标注选中 / 拖动
+    int selectedAnn = -1;
+    bool movingAnn;
+    Point annFrom;
+
     public CaptureForm(Screen sc)
     {
         screen = sc;
@@ -147,6 +152,7 @@ class CaptureForm : Form
 
         using (var pen = new Pen(Color.FromArgb(0, 150, 255), 1.5f))
             g.DrawRectangle(pen, sel);
+        DrawSelectedAnn(g);
         DrawHandles(g);
         DrawSizeChip(g, sel);
         DrawMovePill(g);
@@ -176,6 +182,16 @@ class CaptureForm : Form
         g.FillRectangle(bg, r);
         using var fg = new SolidBrush(Color.FromArgb(220, 255, 255, 255));
         g.DrawString(text, font, fg, r.X + 10, r.Y + 4);
+    }
+
+    void DrawSelectedAnn(Graphics g)
+    {
+        if (selectedAnn < 0 || selectedAnn >= anns.Count) return;
+        var b = Renderer.Bounds(anns[selectedAnn]);
+        if (b.Width <= 0 || b.Height <= 0) return;
+        var r = Rectangle.Inflate(b, 4, 4);
+        using var pen = new Pen(Color.FromArgb(220, 0, 150, 255), 1.4f) { DashStyle = DashStyle.Dash };
+        g.DrawRectangle(pen, r);
     }
 
     /// <summary>鼠标旁的 8×（实际 11×）放大镜：像素坐标 + 色值，按 C 复制</summary>
@@ -578,6 +594,30 @@ class CaptureForm : Form
             return;
         }
 
+        // 双击空白处 = 直接复制出图
+        if (e.Clicks == 2 && sel.Contains(p) && Renderer.HitTest(anns, p) < 0)
+        {
+            DoCopy();
+            return;
+        }
+
+        // 先看有没有点到已画的标注：点到就整体拖动
+        int hitAnn = Renderer.HitTest(anns, p);
+        if (hitAnn >= 0)
+        {
+            selectedAnn = hitAnn;
+            movingAnn = true;
+            annFrom = p;
+            Cursor = Cursors.SizeAll;
+            Invalidate();
+            return;
+        }
+        if (selectedAnn >= 0)
+        {
+            selectedAnn = -1;
+            Invalidate();
+        }
+
         if (sel.Contains(p))
         {
             if (tool == Tool.Text) { BeginText(p); return; }
@@ -626,6 +666,18 @@ class CaptureForm : Form
             handleBase = sel;
             LayoutToolbar();
             Invalidate();
+            return;
+        }
+
+        if (movingAnn && selectedAnn >= 0 && selectedAnn < anns.Count)
+        {
+            int dx = p.X - annFrom.X, dy = p.Y - annFrom.Y;
+            if (dx != 0 || dy != 0)
+            {
+                Renderer.Translate(anns[selectedAnn], dx, dy);
+                annFrom = p;
+                Invalidate();
+            }
             return;
         }
 
@@ -806,6 +858,7 @@ class CaptureForm : Form
 
         handle = -1;
         movingSel = false;
+        movingAnn = false;
         Cursor = Cursors.Default;
 
         if (annotating && drafting != null)
@@ -850,7 +903,14 @@ class CaptureForm : Form
         {
             switch (action)
             {
-                case 20: if (anns.Count > 0) { anns.RemoveAt(anns.Count - 1); Invalidate(); } break;
+                case 20:
+                    if (anns.Count > 0)
+                    {
+                        anns.RemoveAt(anns.Count - 1);
+                        selectedAnn = -1;
+                        Invalidate();
+                    }
+                    break;
                 case 21: DoCopy(); break;
                 case 22: DoSave(); break;
                 case 23: DoPin(); break;
@@ -963,6 +1023,13 @@ class CaptureForm : Form
             toolbarHidden = !toolbarHidden;
             Invalidate();
             e.SuppressKeyPress = true;
+            return;
+        }
+        if ((e.KeyCode == Keys.Delete || e.KeyCode == Keys.Back) && selectedAnn >= 0 && !selecting)
+        {
+            if (selectedAnn < anns.Count) anns.RemoveAt(selectedAnn);
+            selectedAnn = -1;
+            Invalidate();
             return;
         }
         if (e.Control && e.KeyCode == Keys.C) { if (!selecting) DoCopy(); return; }
