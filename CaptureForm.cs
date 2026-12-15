@@ -9,6 +9,8 @@ class CaptureForm : Form
     public static Action<string> Toast;
     /// <summary>「截屏并自动复制」用的单次开关，用完复位</summary>
     public static bool OneShotCopy;
+    /// <summary>框完直接弹「另存为」，不进工具栏（Shift+F1）</summary>
+    public static bool OneShotSave;
     /// <summary>「把贴图放回编辑状态」用的三个状态：源图、它在屏幕上的位置、结束回调</summary>
     public static Bitmap EditSource;
     public static Rectangle EditRect = Rectangle.Empty;
@@ -1091,6 +1093,9 @@ class CaptureForm : Form
                 hoverRect = Rectangle.Empty;
                 selecting = false;
                 SaveLastRegion();
+                bool saveOnce = OneShotSave;
+                OneShotSave = false;
+                if (saveOnce) { DoSave(); return; }
                 bool autoCopyPick = Config.DirectCopy || OneShotCopy;
                 OneShotCopy = false;
                 if (autoCopyPick) { DoCopy(); return; }
@@ -1111,6 +1116,9 @@ class CaptureForm : Form
             }
             selecting = false;
             SaveLastRegion();
+            bool saveOnce2 = OneShotSave;
+            OneShotSave = false;
+            if (saveOnce2) { DoSave(); return; }
             bool autoCopy = Config.DirectCopy || OneShotCopy;
             OneShotCopy = false;
             if (autoCopy) { DoCopy(); return; }

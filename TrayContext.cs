@@ -24,9 +24,19 @@ class TrayContext : ApplicationContext
     const int HK_PinGroup = 8;
     const int HK_Ocr = 9;
     const int HK_Record = 10;
+    const int HK_QuickSave = 11;
+
+    static TrayContext instance;
+
+    /// <summary>设置窗改了「禁用快捷键」后，从外面叫它重注册</summary>
+    public static void ApplyHotKeys()
+    {
+        try { instance?.RegisterHotKeys(); } catch (Exception) { }
+    }
 
     public TrayContext()
     {
+        instance = this;
         tray = new NotifyIcon
         {
             Icon = LoadIcon(),
@@ -73,6 +83,7 @@ class TrayContext : ApplicationContext
         // 1. 截屏
         menu.Items.Add(Item("截屏", "F1", (s, e) => StartCapture()));
         menu.Items.Add(Item("截屏并自动复制", "Ctrl+F1", (s, e) => StartCapture(copy: true)));
+        menu.Items.Add(Item("自定义截屏（框完直接另存为）", "Shift+F1", (s, e) => StartQuickSave()));
         menu.Items.Add(Item("捕获上次区域", "Alt+F1", (s, e) => CaptureLastRegion()));
         menu.Items.Add(new ToolStripSeparator());
 
@@ -175,6 +186,17 @@ class TrayContext : ApplicationContext
             delayMenu.DropDownItems.Add(it);
         }
         menu.Items.Add(delayMenu);
+
+        var noHotkeyItem = new ToolStripMenuItem("禁用全局快捷键") { Checked = Config.DisableHotkeys };
+        noHotkeyItem.Click += (s, e) =>
+        {
+            Config.DisableHotkeys = !Config.DisableHotkeys;
+            Config.Save();
+            RegisterHotKeys();
+            if (Config.Hints)
+                Balloon("快捷键", Config.DisableHotkeys ? "已全部停用，只能用托盘菜单" : "已恢复全部快捷键");
+        };
+        menu.Items.Add(noHotkeyItem);
         menu.Items.Add(Item("设置…", "", (s, e) => OpenSettings()));
         menu.Items.Add(new ToolStripSeparator());
 
@@ -289,9 +311,34 @@ class TrayContext : ApplicationContext
 
     // ---------- 热键 ----------
 
+    static readonly int[] AllHotKeys =
+    {
+        HK_Capture, HK_CaptureCopy, HK_LastRegion, HK_QuickSave, HK_Pin, HK_PinToggle,
+        HK_PinGroup, HK_Perspective, HK_Scroll, HK_Ocr, HK_Record
+    };
+
+    /// <summary>自定义截屏：框完直接弹「另存为」，不进工具栏</summary>
+    void StartQuickSave()
+    {
+        if (CaptureForm.Open.Count > 0) return;
+        CaptureForm.PresetAbsolute = Rectangle.Empty;
+        CaptureForm.OneShotCopy = false;
+        CaptureForm.OneShotSave = true;
+        CaptureForm.OnCommit = null;
+        CaptureForm.BeginOnAllScreens();
+    }
+
     void RegisterHotKeys()
     {
+        // 先全部注销，再按当前开关重新注册（切换「禁用快捷键」用）
+        foreach (var id in AllHotKeys)
+        {
+            try { hotKeys.Unregister(id); } catch (Exception) { }
+        }
+        if (Config.DisableHotkeys) return;
+
         var fails = new List<string>();
+        if (!hotKeys.Register(HK_QuickSave, Native.MOD_SHIFT, Keys.F1)) fails.Add("Shift+F1");
         if (!hotKeys.Register(HK_Capture, 0, Keys.F1)) fails.Add("F1");
         if (!hotKeys.Register(HK_CaptureCopy, Native.MOD_CONTROL, Keys.F1)) fails.Add("Ctrl+F1");
         if (!hotKeys.Register(HK_LastRegion, Native.MOD_ALT, Keys.F1)) fails.Add("Alt+F1");
@@ -313,6 +360,7 @@ class TrayContext : ApplicationContext
             case HK_Capture: StartCapture(); break;
             case HK_CaptureCopy: StartCapture(copy: true); break;
             case HK_LastRegion: CaptureLastRegion(); break;
+            case HK_QuickSave: StartQuickSave(); break;
             case HK_Pin: PinClipboard(); break;
             case HK_PinToggle: PinForm.ToggleAll(); RefreshDynamic(); break;
             case HK_PinGroup: PinForm.SwitchGroup(); RefreshDynamic(); break;

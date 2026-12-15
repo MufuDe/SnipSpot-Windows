@@ -23,6 +23,8 @@ static class Config
     public static bool DirectCopy { get; set; } = false;     // 框完直接复制，不弹工具栏
     public static int HistoryMax { get; set; } = 100;
     public static bool Hints { get; set; } = true;
+    /// <summary>临时把所有全局快捷键停掉（别的软件冲突时用）</summary>
+    public static bool DisableHotkeys { get; set; } = false;
     /// <summary>录制时是否录麦克风声音</summary>
     public static bool RecordMic { get; set; } = false;
     /// <summary>录制时是否录系统声音（WASAPI 回环）</summary>
@@ -59,6 +61,7 @@ static class Config
                     case "pinShadow": PinShadow = kv[1].Trim() == "1"; break;
                     case "directCopy": DirectCopy = kv[1].Trim() == "1"; break;
                     case "hints": Hints = kv[1].Trim() == "1"; break;
+                    case "disableHotkeys": DisableHotkeys = kv[1].Trim() == "1"; break;
                     case "recordMic": RecordMic = kv[1].Trim() == "1"; break;
                     case "recordSystem": RecordSystem = kv[1].Trim() == "1"; break;
                     case "recordCountdown": RecordCountdown = kv[1].Trim() == "1"; break;
@@ -102,6 +105,7 @@ static class Config
                 "pinShadow=" + (PinShadow ? "1" : "0"),
                 "directCopy=" + (DirectCopy ? "1" : "0"),
                 "hints=" + (Hints ? "1" : "0"),
+                "disableHotkeys=" + (DisableHotkeys ? "1" : "0"),
                 "historyMax=" + HistoryMax,
                 "captureDelay=" + CaptureDelay,
                 "recordMic=" + (RecordMic ? "1" : "0"),
