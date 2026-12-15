@@ -130,6 +130,106 @@ static class Renderer
         g.FillPolygon(brush, new[] { tip, left, right });
     }
 
+
+    /// <summary>标注的大致外框（用于选中高亮和命中判断）</summary>
+    public static Rectangle Bounds(Annotation a)
+    {
+        switch (a.Kind)
+        {
+            case Tool.Rect:
+            case Tool.Ellipse:
+            case Tool.Mosaic:
+                return Rectangle.Inflate(Norm(a.Start, a.End), a.Width, a.Width);
+            case Tool.Arrow:
+            {
+                var r = Norm(a.Start, a.End);
+                return Rectangle.Inflate(r, (int)(a.Width * 2.5) + 6, (int)(a.Width * 2.5) + 6);
+            }
+            case Tool.Pen:
+            {
+                if (a.Points.Count == 0) return Rectangle.Empty;
+                int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
+                foreach (var p in a.Points)
+                {
+                    minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y);
+                    maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y);
+                }
+                return Rectangle.FromLTRB(minX, minY, maxX, maxY);
+            }
+            case Tool.Text:
+            {
+                float fs = Math.Max(14, a.Width * 5.5f);
+                int w = Math.Max(10, (int)((a.Text ?? "").Length * fs * 0.62f));
+                return new Rectangle(a.Start.X, a.Start.Y, w, (int)(fs * 1.35f));
+            }
+            case Tool.Number:
+            {
+                int rad = 13 + a.Width;
+                return new Rectangle(a.Start.X - rad, a.Start.Y - rad, rad * 2, rad * 2);
+            }
+        }
+        return Rectangle.Empty;
+    }
+
+    static bool NearOutline(Rectangle r, Point p, int tol)
+    {
+        bool inOuter = p.X >= r.Left - tol && p.X <= r.Right + tol && p.Y >= r.Top - tol && p.Y <= r.Bottom + tol;
+        bool inInner = p.X > r.Left + tol && p.X < r.Right - tol && p.Y > r.Top + tol && p.Y < r.Bottom - tol;
+        return inOuter && !inInner;
+    }
+
+    static bool NearSegment(Point p, Point a, Point b, int tol)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y;
+        double len2 = dx * dx + dy * dy;
+        double t = len2 <= 0.001 ? 0 : ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / len2;
+        t = Math.Max(0, Math.Min(1, t));
+        double px = a.X + t * dx, py = a.Y + t * dy;
+        double ddx = p.X - px, ddy = p.Y - py;
+        return ddx * ddx + ddy * ddy <= (double)tol * tol;
+    }
+
+    /// <summary>点到某条标注的距离够近就算命中，返回最上面那一笔的序号</summary>
+    public static int HitTest(List<Annotation> list, Point p)
+    {
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            var a = list[i];
+            int tol = Math.Max(8, a.Width + 5);
+            switch (a.Kind)
+            {
+                case Tool.Rect:
+                case Tool.Ellipse:
+                    if (NearOutline(Norm(a.Start, a.End), p, tol)) return i;
+                    break;
+                case Tool.Mosaic:
+                    if (Norm(a.Start, a.End).Contains(p)) return i;
+                    break;
+                case Tool.Arrow:
+                    if (NearSegment(p, a.Start, a.End, tol + 6)) return i;
+                    break;
+                case Tool.Pen:
+                    for (int k = 1; k < a.Points.Count; k++)
+                        if (NearSegment(p, a.Points[k - 1], a.Points[k], tol)) return i;
+                    break;
+                case Tool.Text:
+                case Tool.Number:
+                    if (Bounds(a).Contains(p)) return i;
+                    break;
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>整笔平移</summary>
+    public static void Translate(Annotation a, int dx, int dy)
+    {
+        a.Start = new Point(a.Start.X + dx, a.Start.Y + dy);
+        a.End = new Point(a.End.X + dx, a.End.Y + dy);
+        for (int i = 0; i < a.Points.Count; i++)
+            a.Points[i] = new Point(a.Points[i].X + dx, a.Points[i].Y + dy);
+    }
+
     /// <summary>把所有标注整体平移（截图裁剪到选区时用）</summary>
     public static List<Annotation> Shifted(List<Annotation> src, int dx, int dy)
     {
