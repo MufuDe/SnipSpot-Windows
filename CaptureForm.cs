@@ -41,6 +41,13 @@ class CaptureForm : Form
     TextBox textBox;
     Point textAnchor;
 
+    // 尺寸角标：点数字可改精确尺寸，右边小锁锁定宽高比
+    TextBox sizeBox;
+    bool editingWidth = true;
+    Rectangle sizeChipRect, sizeWidthRect, sizeHeightRect, sizeLockRect;
+    bool lockAspect;
+    float lockedAspect = 1f;
+
     public CaptureForm(Screen sc)
     {
         screen = sc;
@@ -164,14 +171,59 @@ class CaptureForm : Form
 
     void DrawSizeChip(Graphics g, Rectangle r)
     {
-        var text = r.Width + " × " + r.Height;
+        var wText = r.Width.ToString();
+        var hText = r.Height.ToString();
         using var font = new Font("Consolas", 12f, GraphicsUnit.Pixel);
-        var size = g.MeasureString(text, font);
-        var chip = new RectangleF(r.Left, r.Top - size.Height - 12, size.Width + 16, size.Height + 7);
-        using (var bg = new SolidBrush(Color.FromArgb(205, 0, 0, 0)))
-            g.FillRectangle(bg, chip);
         using var fg = new SolidBrush(Color.White);
-        g.DrawString(text, font, fg, chip.X + 8, chip.Y + 3);
+        using var dim = new SolidBrush(Color.FromArgb(150, 255, 255, 255));
+
+        var wSize = g.MeasureString(wText, font);
+        var sepSize = g.MeasureString(" × ", font);
+        var hSize = g.MeasureString(hText, font);
+
+        const int padX = 7, lockW = 24;
+        int chipH = (int)Math.Max(wSize.Height, hSize.Height) + 8;
+        int chipW = padX * 2 + (int)wSize.Width + (int)sepSize.Width + (int)hSize.Width + lockW;
+        int x = Math.Max(2, Math.Min(r.Left, Width - chipW - 2));
+        int y = Math.Max(2, r.Top - chipH - 10);
+        sizeChipRect = new Rectangle(x, y, chipW, chipH);
+
+        using (var bg = new SolidBrush(Color.FromArgb(212, 0, 0, 0)))
+            g.FillRectangle(bg, sizeChipRect);
+
+        int cx = x + padX;
+        int ty = y + 4;
+        sizeWidthRect = new Rectangle(cx - 3, y, (int)wSize.Width + 6, chipH);
+        g.DrawString(wText, font, fg, cx, ty);
+        cx += (int)wSize.Width;
+
+        g.DrawString(" × ", font, dim, cx, ty);
+        cx += (int)sepSize.Width;
+
+        sizeHeightRect = new Rectangle(cx - 3, y, (int)hSize.Width + 6, chipH);
+        g.DrawString(hText, font, fg, cx, ty);
+
+        // 右边的小锁
+        sizeLockRect = new Rectangle(sizeChipRect.Right - lockW, y, lockW, chipH);
+        DrawLock(g, new Rectangle(sizeLockRect.X + lockW / 2 - 6, sizeLockRect.Y + chipH / 2 - 7, 12, 14),
+                 lockAspect);
+    }
+
+    static void DrawLock(Graphics g, Rectangle box, bool locked)
+    {
+        var color = locked ? Color.FromArgb(255, 186, 66) : Color.FromArgb(150, 255, 255, 255);
+        using var pen = new Pen(color, 1.4f);
+        using var brush = new SolidBrush(color);
+        var body = new Rectangle(box.X + 1, box.Y + 6, box.Width - 3, box.Height - 7);
+        g.FillRectangle(brush, body);
+        // 锁梁
+        var shackle = new Rectangle(box.X + 3, box.Y + 1, box.Width - 7, 9);
+        g.DrawArc(pen, shackle, 180, 180);
+        if (!locked)
+        {
+            using var bgBrush = new SolidBrush(Color.FromArgb(212, 0, 0, 0));
+            g.FillRectangle(bgBrush, new Rectangle(shackle.X, shackle.Y + 5, shackle.Width, 4));
+        }
     }
 
     static readonly int[] HandleDirs = { -1, -1, 0, -1, 1, -1, -1, 0, 1, 0, -1, 1, 0, 1, 1, 1 };
@@ -407,6 +459,12 @@ class CaptureForm : Form
 
         if (textBox != null) CommitText();
 
+        if (e.Button == MouseButtons.Right && sizeChipRect.Contains(p)) { ShowChipMenu(p); return; }
+
+        if (sizeWidthRect.Contains(p) && !sizeWidthRect.IsEmpty) { BeginSizeEdit(true); return; }
+        if (sizeHeightRect.Contains(p) && !sizeHeightRect.IsEmpty) { BeginSizeEdit(false); return; }
+        if (sizeLockRect.Contains(p) && !sizeLockRect.IsEmpty) { ToggleLock(); return; }
+
         int action = HitToolbar(p);
         if (action >= 0)
         {
@@ -474,6 +532,7 @@ class CaptureForm : Form
             if (HandleDirs[handle * 2 + 1] > 0) bottom += dy;
             sel = Rectangle.FromLTRB(Math.Min(left, right), Math.Min(top, bottom),
                                      Math.Max(left, right), Math.Max(top, bottom));
+            if (lockAspect) sel = ApplyAspect(sel, HandleDirs[handle * 2], HandleDirs[handle * 2 + 1]);
             handleBase = sel;
             LayoutToolbar();
             Invalidate();
@@ -504,11 +563,127 @@ class CaptureForm : Form
             Invalidate();
         }
 
-        if (selecting) Cursor = Cursors.Cross;
+        if (e.Button == MouseButtons.None &&
+            (sizeWidthRect.Contains(p) || sizeHeightRect.Contains(p) || sizeLockRect.Contains(p)))
+            Cursor = Cursors.Hand;
+        else if (selecting) Cursor = Cursors.Cross;
         else if (HitHandle(p) >= 0) Cursor = Cursors.SizeNWSE;
         else if (MovePillRect().Contains(p)) Cursor = Cursors.SizeAll;
         else if (sel.Contains(p)) Cursor = Cursors.Cross;
         else Cursor = Cursors.Default;
+    }
+
+    // ---------- 尺寸角标：精确输入 + 比例锁定 ----------
+
+    void ToggleLock()
+    {
+        lockAspect = !lockAspect;
+        if (lockAspect && sel.Width > 0 && sel.Height > 0)
+            lockedAspect = sel.Width / (float)sel.Height;
+        Invalidate();
+    }
+
+    Rectangle ApplyAspect(Rectangle nr, int dirX, int dirY)
+    {
+        if (lockedAspect <= 0.01f || nr.Width < 2 || nr.Height < 2) return nr;
+        int w, h;
+        if (dirX == 0) { h = nr.Height; w = (int)Math.Round(h * lockedAspect); }
+        else { w = nr.Width; h = (int)Math.Round(w / lockedAspect); }
+        w = Math.Max(8, w);
+        h = Math.Max(8, h);
+        w = Math.Min(w, Width);
+        h = Math.Min(h, Height);
+
+        int left = dirX < 0 ? nr.Right - w : dirX > 0 ? nr.Left : nr.Left + (nr.Width - w) / 2;
+        int top = dirY < 0 ? nr.Bottom - h : dirY > 0 ? nr.Top : nr.Top + (nr.Height - h) / 2;
+        left = Math.Max(0, Math.Min(left, Width - w));
+        top = Math.Max(0, Math.Min(top, Height - h));
+        return new Rectangle(left, top, w, h);
+    }
+
+    void BeginSizeEdit(bool widthPart)
+    {
+        if (sizeBox != null) { ApplySizeEdit(); }
+        editingWidth = widthPart;
+        sizeBox = new TextBox
+        {
+            Location = new Point(Math.Max(2, sizeChipRect.X + 4), sizeChipRect.Y + 2),
+            Width = 78,
+            Font = new Font("Consolas", 10.5f),
+            Text = (widthPart ? sel.Width : sel.Height).ToString(),
+            TextAlign = HorizontalAlignment.Center
+        };
+        sizeBox.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; ApplySizeEdit(); }
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; sizeBox?.Dispose(); sizeBox = null; Focus(); Invalidate(); }
+        };
+        sizeBox.LostFocus += (s, e) => ApplySizeEdit();
+        Controls.Add(sizeBox);
+        sizeBox.BringToFront();
+        sizeBox.Focus();
+        sizeBox.SelectAll();
+        Invalidate();
+    }
+
+    void ApplySizeEdit()
+    {
+        if (sizeBox == null) return;
+        var box = sizeBox;
+        sizeBox = null;
+        int value;
+        if (!int.TryParse(box.Text.Trim(), out value) || value < 8)
+        {
+            box.Dispose();
+            Focus();
+            Invalidate();
+            return;
+        }
+        value = Math.Min(value, Math.Max(Width, Height));
+        int w = sel.Width, h = sel.Height;
+        if (editingWidth) w = value; else h = value;
+
+        if (lockAspect && lockedAspect > 0.01f)
+        {
+            if (editingWidth) h = Math.Max(8, (int)Math.Round(w / lockedAspect));
+            else w = Math.Max(8, (int)Math.Round(h * lockedAspect));
+        }
+
+        int left = Math.Max(0, Math.Min(sel.Left, Width - w));
+        int top = Math.Max(0, Math.Min(sel.Top, Height - h));
+        sel = new Rectangle(left, top, Math.Min(w, Width - left), Math.Min(h, Height - top));
+        box.Dispose();
+        LayoutToolbar();
+        Focus();
+        Invalidate();
+    }
+
+    void ShowChipMenu(Point at)
+    {
+        var menu = new ContextMenuStrip();
+        menu.Items.Add((lockAspect ? "✓ " : "") + "锁定宽高比", null, (s, e) => { if (!lockAspect) ToggleLock(); });
+        menu.Items.Add((lockAspect ? "" : "✓ ") + "自由缩放", null, (s, e) => { if (lockAspect) ToggleLock(); });
+        menu.Items.Add(new ToolStripSeparator());
+        foreach (var preset in new[] { (name: "16 : 9", ratio: 16f / 9f), (name: "4 : 3", ratio: 4f / 3f),
+                                       (name: "1 : 1", ratio: 1f), (name: "9 : 16", ratio: 9f / 16f) })
+        {
+            var r = preset.ratio;
+            var label = preset.name;
+            menu.Items.Add(label, null, (s, e) =>
+            {
+                lockAspect = true;
+                lockedAspect = r;
+                int w = sel.Width;
+                int h = Math.Max(8, (int)Math.Round(w / r));
+                if (h > Height) { h = Height; w = Math.Max(8, (int)Math.Round(h * r)); }
+                sel = new Rectangle(sel.Left, sel.Top, Math.Min(w, Width - sel.Left), Math.Min(h, Height - sel.Top));
+                LayoutToolbar();
+                Invalidate();
+            });
+        }
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("按比例取整宽度…", null, (s, e) => BeginSizeEdit(true));
+        menu.Show(this, at);
     }
 
     Point MoveOrigin(int h, Rectangle r) => new Point(
