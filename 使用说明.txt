@@ -1,4 +1,4 @@
-SnipSpot for Windows 0.3.6
+SnipSpot for Windows 0.3.7
 作者：MufuDe   仓库：https://github.com/MufuDe/SnipSpot
 
 一、怎么开始用
@@ -15,6 +15,11 @@ SnipSpot for Windows 0.3.6
   Ctrl+Shift+S  滚动截屏（长网页 / 长聊天记录拼成一张长图）
   Ctrl+Shift+P  四点透视校正（把拍歪的文档/屏幕拉直）
   Ctrl+Shift+T  识别文字与二维码（框一块，出结果窗可直接复制）
+
+二点五、多屏与缩放
+  一个覆盖层盖住全部屏幕，坐标统一按物理像素算：
+  主屏 100% + 副屏 150% 这种混合缩放不会再错位或截错内容；
+  跨两块屏幕的窗口也能一次框全（之前只能截到一半）。
 
 三、截屏时怎么操作
   进截图后鼠标悬停在哪个窗口上，就把那个窗口整个框出来，单击一下 = 截整窗。
