@@ -76,7 +76,7 @@ class PinForm : Form
     protected override void OnPaint(PaintEventArgs e) { }
 
     bool Shadow => shadowOverride ?? Config.PinShadow;
-    int Pad => Shadow ? ShadowPad : 1;
+    int Pad => Shadow ? ShadowPad : 0;
     /// <summary>图片左上角的屏幕坐标</summary>
     Point ImageTopLeft => new Point(Location.X + Pad, Location.Y + Pad);
 
@@ -108,9 +108,7 @@ class PinForm : Form
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.DrawImage(img, rect);
 
-            // 直角描边（不做圆角）
-            using var pen = new Pen(Color.FromArgb(46, 0, 0, 0), 1f);
-            g.DrawRectangle(pen, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
+            // 不再画任何描边：不显示阴影时就是一张干净的图，没有多余的一圈线
         }
         Native.UpdateLayered(Handle, surface, Location);
     }
@@ -165,6 +163,12 @@ class PinForm : Form
         dragging = false;
     }
 
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button == MouseButtons.Left) Close();
+    }
+
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
@@ -188,7 +192,8 @@ class PinForm : Form
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.KeyCode == Keys.Escape) Close();
+        if (e.KeyCode == Keys.Escape) { Close(); return; }
+        if (e.KeyCode == Keys.Space) { EditThis(); return; }
     }
 
     /// <summary>全局阴影开关变了：没单独指定过的贴图跟着变，位置不动</summary>
@@ -202,6 +207,29 @@ class PinForm : Form
             p.Location = new Point(anchor.X - p.Pad, anchor.Y - p.Pad);
             p.Render();
         }
+    }
+
+    /// <summary>空格：把这张贴图放回编辑状态（重新出标注工具栏），编辑完原地贴回</summary>
+    void EditThis()
+    {
+        var source = (Bitmap)img.Clone();
+        var pos = ImageTopLeft;
+        var rect = new Rectangle(pos.X, pos.Y, source.Width, source.Height);
+        var zoomNow = zoom;
+        var group = Group;
+
+        Hide();
+        CaptureForm.EditImage(source, rect, result =>
+        {
+            try
+            {
+                if (result == null) return;
+                if (!IsDisposed) Close();
+                var pin = PinForm.Create(result, pos, zoomNow);
+                pin.Group = group;
+            }
+            catch (Exception) { }
+        });
     }
 
     void SetShadow(bool? value)

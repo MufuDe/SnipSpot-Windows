@@ -9,6 +9,11 @@ class CaptureForm : Form
     public static Action<string> Toast;
     /// <summary>「截屏并自动复制」用的单次开关，用完复位</summary>
     public static bool OneShotCopy;
+    /// <summary>「把贴图放回编辑状态」用的三个状态：源图、它在屏幕上的位置、结束回调</summary>
+    public static Bitmap EditSource;
+    public static Rectangle EditRect = Rectangle.Empty;
+    public static Action<Bitmap> EditDone;
+
     /// <summary>设置后：框完不进编辑，直接把图交出去（OCR 用）</summary>
     public static Action<Bitmap, Rectangle> OnCommit;
     /// <summary>「捕获上次区域」用：预先框好这块（屏幕绝对坐标），跳过框选</summary>
@@ -96,6 +101,21 @@ class CaptureForm : Form
         Cursor = Cursors.Cross;
         BackColor = Color.Black;
 
+        if (EditSource != null)
+        {
+            var local = new Rectangle(EditRect.X - virtualRect.X, EditRect.Y - virtualRect.Y,
+                                      EditSource.Width, EditSource.Height);
+            local.Intersect(ClientRectangle);
+            if (local.Width > 8 && local.Height > 8)
+            {
+                using (var g = Graphics.FromImage(shot))
+                    g.DrawImage(EditSource, local);
+                sel = local;
+                selecting = false;
+                modeEditing = true;
+            }
+        }
+
         if (!PresetAbsolute.IsEmpty)
         {
             var local = new Rectangle(PresetAbsolute.X - virtualRect.X, PresetAbsolute.Y - virtualRect.Y,
@@ -134,7 +154,19 @@ class CaptureForm : Form
     protected override void OnClosed(EventArgs e)
     {
         Open.Remove(this);
-        if (Open.Count == 0) OnCommit = null;
+        if (Open.Count == 0)
+        {
+            OnCommit = null;
+            // 编辑贴图时中途关掉（Esc）：按原样贴回去，不能把贴图弄丢
+            if (EditDone != null)
+            {
+                var restore = EditDone;
+                EditDone = null;
+                try { restore(EditSource); } catch (Exception) { }
+            }
+            EditSource = null;
+            EditRect = Rectangle.Empty;
+        }
         base.OnClosed(e);
     }
 
@@ -1002,6 +1034,29 @@ class CaptureForm : Form
         f.Focus();
     }
 
+    /// <summary>把一张贴图放回编辑状态；result 会被拿去替换原贴图</summary>
+    public static void EditImage(Bitmap bmp, Rectangle screenRect, Action<Bitmap> done)
+    {
+        if (Open.Count > 0) return;
+        EditSource = bmp;
+        EditRect = screenRect;
+        EditDone = done;
+        var f = new CaptureForm();
+        f.Show();
+        f.Activate();
+        f.Focus();
+    }
+
+    /// <summary>编辑完成：把结果交给贴图窗口，清掉编辑态</summary>
+    void FinishEditIfAny()
+    {
+        if (EditDone == null) return;
+        var done = EditDone;
+        EditDone = null;
+        var shotCopy = BuildBitmap();
+        try { done(shotCopy); } catch (Exception) { }
+    }
+
     void NavigateToEditing()
     {
         if (OnCommit != null)
@@ -1130,6 +1185,24 @@ class CaptureForm : Form
 
     // ---------- 键盘 ----------
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        // 空格收起/展开工具栏：走 ProcessCmdKey，避免被输入法或控件吃掉
+        if (keyData == Keys.Space && textBox == null)
+        {
+            toolbarHidden = !toolbarHidden;
+            if (!toolbarHidden) LayoutToolbar();
+            Invalidate();
+            return true;
+        }
+        if (keyData == Keys.Tab && selecting)
+        {
+            CycleHoverMode();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -1145,6 +1218,7 @@ class CaptureForm : Form
 
         if (e.KeyCode == Keys.Escape)
         {
+            if (EditSource != null) { CloseAll(); return; }
             if (selecting) CloseAll();
             else
             {
@@ -1235,6 +1309,7 @@ class CaptureForm : Form
 
     void DoCopy()
     {
+        FinishEditIfAny();
         var bmp = BuildBitmap();
         var path = Config.SaveToHistory(bmp);
         SaveLastRegion();
@@ -1246,6 +1321,7 @@ class CaptureForm : Form
 
     void DoSave()
     {
+        FinishEditIfAny();
         var bmp = BuildBitmap();
         var path = Config.SaveToHistory(bmp);
         SaveLastRegion();
@@ -1269,6 +1345,7 @@ class CaptureForm : Form
 
     void DoPin()
     {
+        FinishEditIfAny();
         var bmp = BuildBitmap();
         var path = Config.SaveToHistory(bmp);
         SaveLastRegion();

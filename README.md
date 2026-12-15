@@ -38,6 +38,16 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.3.8（2026-12-15）
+
+修五处：
+
+- **贴图无阴影时外面有一圈线**：`Pad` 在无阴影时从 1 改成 0，并且彻底取消图片描边——不显示阴影就是一张干净的图。
+- **滚动截屏到底不停**：原来只靠「重叠行高度」判断到底，闪烁的光标、会淡出的滚动条会让重叠匹配失败，导致一直往下追加。现在先算整帧差异比例（`Stitcher.DiffRatio`，160×160 抽样），差异 < 0.4% 直接判定到底；自动模式下连续 3 次没新内容就收工，手动模式不擅自结束、只提示。
+- **双击贴图没关闭**：补上 `OnMouseDoubleClick`。
+- **OCR 报 cannot access a disposed object**：结果窗在识别完成前被关掉时，`BeginInvoke` 会抛 `ObjectDisposedException`。现在 `SetResult` / `SetStatus` 都先判断 `IsDisposed` / `Disposing` / `IsHandleCreated` 并 catch，后台任务也不再直接碰已销毁的控件。
+- **贴图按空格出不来工具栏**：C# 版之前没实现这个交互——mac 版是「按空格把贴图放回编辑状态」。现在补上了：`PinForm` 空格 → 隐藏贴图 → 打开编辑覆盖层（把贴图内容画回原来的位置）→ 编辑完按 Ctrl+C/Ctrl+S/Ctrl+T 或关闭，都会用新内容替换原贴图并留在原位。另外截图编辑界面的空格改成走 `ProcessCmdKey`，不会再被输入法或控件吃掉。
+
 ### 0.3.7（2026-12-15）
 
 - 修：**混合 DPI 多屏错位**。覆盖层从「每屏一个窗口」改成**一个窗口盖住整个虚拟桌面**，底图逐屏 `CopyFromScreen` 拼到对应偏移上；所有坐标（选区、悬停窗口、整屏模式、`ScreenRegion`、贴图落点）统一在同一个物理像素空间里换算，缩放比不同的显示器不会再出现框选位置和截图内容对不上。

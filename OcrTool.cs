@@ -39,9 +39,15 @@ static class OcrTool
             string text = null;
             string error = null;
             try { text = await RecognizeAsync(bmp); }
-            catch (Exception ex) { error = ex.Message; }
+            catch (Exception ex) { error = ex.Message ?? "识别失败"; }
 
-            form.SetResult(qr, text, error);
+            // 用户可能已经关掉结果窗，此时任何 UI 交互都会抛 ObjectDisposedException
+            try
+            {
+                if (!form.IsDisposed && !form.Disposing) form.SetResult(qr, text, error);
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
         });
     }
 
@@ -197,14 +203,25 @@ class OcrResultForm : Form
         };
     }
 
-    public void SetStatus(string text) => status.Text = text;
+    public void SetStatus(string text)
+    {
+        if (IsDisposed || Disposing || status.IsDisposed) return;
+        try { status.Text = text; }
+        catch (ObjectDisposedException) { }
+    }
 
     public void SetResult(string qrText, string text, string error)
     {
-        if (IsDisposed) return;
+        if (IsDisposed || Disposing) return;
         if (InvokeRequired)
         {
-            BeginInvoke(new Action(() => SetResult(qrText, text, error)));
+            try
+            {
+                if (!IsHandleCreated || IsDisposed) return;
+                BeginInvoke(new Action(() => SetResult(qrText, text, error)));
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
             return;
         }
 
