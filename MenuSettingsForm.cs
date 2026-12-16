@@ -18,14 +18,14 @@ sealed class MenuSettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(430, 560);
         Font = new Font("Microsoft YaHei UI", 9f);
-        BackColor = Color.FromArgb(250, 250, 250);
+        BackColor = DarkUi.WinBg;
 
         list = new Panel
         {
             Location = new Point(12, 12),
             Size = new Size(406, 476),
             AutoScroll = true,
-            BackColor = Color.White,
+            BackColor = DarkUi.FieldBg,
             BorderStyle = BorderStyle.FixedSingle
         };
         Controls.Add(list);
@@ -63,6 +63,11 @@ sealed class MenuSettingsForm : Form
         // 托盘里是 Show() 打开的，DialogResult 不会关窗
         btnClose.Click += (s, e) => Close();
         Controls.Add(btnClose);
+
+        DarkUi.Apply(this);
+        list.BackColor = DarkUi.FieldBg;
+        foreach (var (id, box) in boxes)
+            if (!box.Enabled) box.ForeColor = DarkUi.MutedFg;
         AcceptButton = btnClose;
         CancelButton = btnClose;
     }

@@ -30,6 +30,11 @@ static class DarkUi
         {
             switch (c)
             {
+                case LinkLabel lk:      // LinkLabel 继承自 Label，必须排在前面
+                    lk.LinkColor = Color.FromArgb(120, 180, 255);
+                    lk.ActiveLinkColor = Color.White;
+                    lk.VisitedLinkColor = Color.FromArgb(120, 180, 255);
+                    break;
                 case Label lb:
                     lb.ForeColor = IsDark(lb.ForeColor) ? MutedFg : LabelFg;
                     break;
@@ -54,6 +59,26 @@ static class DarkUi
                     break;
                 case Button bt:
                     StyleButton(bt);
+                    break;
+                case GroupBox gb:
+                    // 分组框：沿用系统边框，但底色和字色跟着走，别在深色窗体上留一块浅灰
+                    gb.BackColor = WinBg;
+                    gb.ForeColor = LabelFg;
+                    ThemeChildren(gb);
+                    break;
+                case TabControl tc:
+                    tc.BackColor = WinBg;
+                    tc.ForeColor = TextFg;
+                    ThemeChildren(tc);
+                    break;
+                case ListBox lb2:
+                    lb2.BackColor = FieldBg;
+                    lb2.ForeColor = TextFg;
+                    lb2.BorderStyle = BorderStyle.FixedSingle;
+                    break;
+                case Panel pn:
+                    pn.BackColor = FieldBg;
+                    ThemeChildren(pn);
                     break;
                 default:
                     ThemeChildren(c);

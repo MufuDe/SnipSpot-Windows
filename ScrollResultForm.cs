@@ -20,7 +20,7 @@ class ScrollResultForm : Form
         ClientSize = new Size(900, 700);
         Font = new Font("Microsoft YaHei UI", 9f);
         KeyPreview = true;
-        BackColor = Color.FromArgb(240, 240, 240);
+        BackColor = DarkUi.WinBg;
 
         int maxW = 860, maxH = 600;
         double scale = Math.Min((double)maxW / img.Width, (double)maxH / img.Height);
@@ -34,7 +34,7 @@ class ScrollResultForm : Form
             Location = new Point(20, 20),
             Size = new Size(maxW + 20, maxH + 20),
             AutoScroll = true,
-            BackColor = Color.White
+            BackColor = DarkUi.FieldBg
         };
         var pic = new PictureBox
         {
@@ -66,6 +66,10 @@ class ScrollResultForm : Form
             ForeColor = Color.DimGray
         };
         Controls.Add(info);
+
+        DarkUi.Apply(this);
+        // 长图本身是浅色的，图片区保持深底只为了和窗外框连续
+        panel.BackColor = DarkUi.FieldBg;
 
         KeyDown += (s, e) =>
         {
