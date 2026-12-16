@@ -39,14 +39,17 @@ class Annotation
 /// <summary>标注模型与绘制（GDI+），坐标与截图位图一致</summary>
 static class Renderer
 {
+    /// <summary>8 色板和 macOS 版一一对应（红 橙 黄 绿 蓝 紫 白 近黑）</summary>
     public static readonly Color[] Palette =
     {
         Color.FromArgb(255, 59, 48),     // 红
-        Color.FromArgb(255, 204, 0),     // 黄
+        Color.FromArgb(255, 149, 0),     // 橙
+        Color.FromArgb(255, 214, 10),    // 黄
         Color.FromArgb(52, 199, 89),     // 绿
-        Color.FromArgb(0, 122, 255),     // 蓝
-        Color.White,
-        Color.Black
+        Color.FromArgb(10, 132, 255),    // 蓝
+        Color.FromArgb(175, 82, 222),    // 紫
+        Color.White,                     // 白
+        Color.FromArgb(24, 24, 28)       // 近黑
     };
 
     public static Rectangle Norm(Point a, Point b) => new Rectangle(
