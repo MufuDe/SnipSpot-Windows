@@ -539,7 +539,7 @@ class CaptureForm : Form
     void LayoutToolbar()
     {
         toolbarItems.Clear();
-        const int h = 44, btn = 32, gap = 4, dot = 18, colorCount = 6;
+        const int h = 44, btn = 32, gap = 4, dot = 18, colorCount = 8;
         int width = 12 + 8 * (btn + gap) + 8 + colorCount * 20 + 6 + 6 * (btn + gap) + 12;
         int physW = (int)Math.Round(width * UI), physH = (int)Math.Round(h * UI);
         int physY;
@@ -914,8 +914,8 @@ class CaptureForm : Form
 
     static string ActionName(int a) => a switch
     {
-        10 => "红  Ctrl+1", 11 => "黄  Ctrl+2", 12 => "绿  Ctrl+3",
-        13 => "蓝  Ctrl+4", 14 => "白  Ctrl+5", 15 => "黑  Ctrl+6",
+        10 => "红  Ctrl+1", 11 => "橙  Ctrl+2", 12 => "黄  Ctrl+3", 13 => "绿  Ctrl+4",
+        14 => "蓝  Ctrl+5", 15 => "紫  Ctrl+6", 16 => "白  Ctrl+7", 17 => "近黑  Ctrl+8",
         20 => "撤销  Ctrl+Z",
         21 => "复制  Ctrl+C",
         22 => "保存  Ctrl+S",
@@ -968,24 +968,33 @@ class CaptureForm : Form
             if (action < 10)
             {
                 bool active = (int)tool == action;
-                var box = Rectangle.Inflate(rect, -2, -2);
+                var box = Rectangle.Inflate(rect, -3, -3);       // 和 mac 一样：按钮内缩 3px、圆角 5
                 if (active || hovered == action)
                 {
-                    using var path = Round(new RectangleF(box.X, box.Y, box.Width, box.Height), 7f);
+                    using var path = Round(new RectangleF(box.X, box.Y, box.Width, box.Height), 5f);
                     using var hl = new SolidBrush(active ? Accent : Color.FromArgb(32, 255, 255, 255));
                     g.FillPath(hl, path);
                 }
-                DrawToolIcon(g, rect, (Tool)action, active ? Color.White : IconFg);
+                DrawToolIcon(g, rect, (Tool)action, active ? Color.White : Color.FromArgb(209, 209, 213));
             }
             else if (action < 20)
             {
                 var c = Renderer.Palette[action - 10];
                 bool on = action - 10 == colorIndex;
-                var rr = Rectangle.Inflate(rect, on ? -1 : -3, on ? -1 : -3);
-                using var mix = new SolidBrush(c);
-                g.FillEllipse(mix, rr);
-                using var pen = new Pen(on ? Color.White : Color.FromArgb(90, 255, 255, 255), on ? 1.8f : 1f);
-                g.DrawEllipse(pen, rr);
+                var rr = Rectangle.Inflate(rect, -1, -1);
+                using (var mix = new SolidBrush(c))
+                    g.FillEllipse(mix, rr);
+                if (on)   // mac 的选色是外面套一圈蓝环，不是把点放大
+                {
+                    using var ring = new Pen(Accent, 2f);
+                    var outR = Rectangle.Inflate(rr, 3, 3);
+                    g.DrawEllipse(ring, outR);
+                }
+                else
+                {
+                    using var edge = new Pen(Color.FromArgb(60, 255, 255, 255), 1f);
+                    g.DrawEllipse(edge, rr);
+                }
             }
             else
             {
@@ -1180,96 +1189,198 @@ class CaptureForm : Form
 
     static Pen IconPen(Color c, float w = 1.8f) => new Pen(c, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
 
+    /// <summary>箭头头部：从 tip 往 from 的方向回退，画两根对称的短线（和 SF Symbols 的箭头同一套画法）</summary>
+    static void HeadAt(Graphics g, Pen pen, PointF tip, PointF from, float len, float spreadDeg = 34f)
+    {
+        float dx = from.X - tip.X, dy = from.Y - tip.Y;
+        float l = (float)Math.Sqrt(dx * dx + dy * dy);
+        if (l < 0.01f) return;
+        float ux = dx / l, uy = dy / l;
+        double sp = spreadDeg * Math.PI / 180.0;
+        foreach (int sign in new[] { 1, -1 })
+        {
+            double a = Math.Atan2(uy, ux) + sign * sp;
+            g.DrawLine(pen, tip, new PointF(tip.X + (float)Math.Cos(a) * len, tip.Y + (float)Math.Sin(a) * len));
+        }
+    }
+
+    /// <summary>
+    /// 截图工具栏的工具图标：照着 macOS 版的 SF Symbols 形状在 GDI+ 里重画一遍
+    /// （square / circle / arrow.up.right / pencil.tip / textformat / circle.grid.3x3.fill / 1.circle.fill / highlighter），
+    /// 统一 16px 光学尺寸、1.8px 圆头描边，两端看着才是同一个软件。
+    /// </summary>
     void DrawToolIcon(Graphics g, Rectangle box, Tool t, Color color)
     {
-        var r = Rectangle.Inflate(box, -8, -8);
+        var r = Rectangle.Inflate(box, -7, -7);      // 16px 字形框，和 mac 的 pointSize 15 视觉差不多
+        float s = r.Width;
+        float x = r.X, y = r.Y, cx = r.X + s / 2f, cy = r.Y + s / 2f;
         using var pen = IconPen(color);
+        using var fill = new SolidBrush(color);
         switch (t)
         {
-            case Tool.Rect: g.DrawRectangle(pen, r); break;
-            case Tool.Ellipse: g.DrawEllipse(pen, r); break;
-            case Tool.Arrow:
-                g.DrawLine(pen, r.Left, r.Bottom, r.Right, r.Top);
-                g.DrawLine(pen, r.Right, r.Top, r.Right - 6, r.Top + 1);
-                g.DrawLine(pen, r.Right, r.Top, r.Right - 1, r.Top + 6);
+            case Tool.Rect:                          // square：圆角方框
+                using (var path = Round(new RectangleF(x + 1, y + 1, s - 2, s - 2), 3.5f))
+                    g.DrawPath(pen, path);
                 break;
-            case Tool.Pen:
-                g.DrawLines(pen, new[]
+
+            case Tool.Ellipse:                       // circle
+                g.DrawEllipse(pen, x + 0.9f, y + 0.9f, s - 1.8f, s - 1.8f);
+                break;
+
+            case Tool.Arrow:                         // arrow.up.right：斜杆 + 折角箭头
                 {
-                    new Point(r.Left, r.Bottom - 2), new Point(r.Left + r.Width / 3, r.Top + 2),
-                    new Point(r.Left + r.Width * 2 / 3, r.Bottom - 4), new Point(r.Right, r.Top + 4)
-                });
-                break;
-            case Tool.Text:
-                using (var font = new Font("Times New Roman", r.Height * 1.05f, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var brush = new SolidBrush(color))
-                    g.DrawString("A", font, brush, r.Left - 1, r.Top - 2);
-                break;
-            case Tool.Mosaic:
-                using (var brush = new SolidBrush(Color.FromArgb(150, color)))
-                {
-                    int cell = r.Width / 3;
-                    for (int y = 0; y < 3; y++)
-                        for (int x = 0; x < 3; x += 2)
-                            g.FillRectangle(brush, r.Left + x * cell, r.Top + y * cell, cell - 1, cell - 1);
+                    var tip = new PointF(r.Right - 1.2f, y + 1.2f);
+                    var tail = new PointF(x + 1.2f, r.Bottom - 1.2f);
+                    g.DrawLine(pen, tail, tip);
+                    HeadAt(g, pen, tip, tail, s * 0.36f);
                 }
                 break;
-            case Tool.Highlight:
-                using (var band = new Pen(Color.FromArgb(150, color), Math.Max(5f, r.Height * 0.5f)))
+
+            case Tool.Pen:                            // pencil.tip：笔身 + 笔尖
                 {
-                    band.StartCap = LineCap.Round;
-                    band.EndCap = LineCap.Round;
-                    g.DrawLine(band, r.Left, r.Bottom - 3, r.Right, r.Top + 3);
+                    using (var body = new Pen(color, 3.6f) { StartCap = LineCap.Round, EndCap = LineCap.Flat })
+                        g.DrawLine(body, new PointF(r.Right - 2.2f, y + 2.2f), new PointF(x + 4.6f, r.Bottom - 4.6f));
+                    g.FillPolygon(fill, new[]
+                    {
+                        new PointF(x + 1.2f, r.Bottom - 1.2f),
+                        new PointF(x + 5.2f, r.Bottom - 1.2f),
+                        new PointF(x + 1.2f, r.Bottom - 5.2f)
+                    });
                 }
                 break;
-            case Tool.Number:
-                g.DrawEllipse(pen, r);
-                using (var font = new Font("Segoe UI", r.Height * 0.8f, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var brush = new SolidBrush(color))
+
+            case Tool.Text:                           // textformat：一个 A
                 {
-                    var size = g.MeasureString("1", font);
-                    g.DrawString("1", font, brush, r.Left + (r.Width - size.Width) / 2, r.Top + (r.Height - size.Height) / 2);
+                    var apex = new PointF(cx, y + 1.5f);
+                    g.DrawLine(pen, new PointF(x + 1.5f, r.Bottom - 1.5f), apex);
+                    g.DrawLine(pen, apex, new PointF(r.Right - 1.5f, r.Bottom - 1.5f));
+                    float barY = y + s * 0.70f;
+                    g.DrawLine(pen, new PointF(x + s * 0.27f, barY), new PointF(x + s * 0.73f, barY));
+                }
+                break;
+
+            case Tool.Mosaic:                         // circle.grid.3x3.fill：九宫格实心圆
+                {
+                    float d = s * 0.26f, gap = (s - d * 3) / 2f;
+                    for (int gy = 0; gy < 3; gy++)
+                        for (int gx = 0; gx < 3; gx++)
+                            g.FillEllipse(fill, x + gx * (d + gap), y + gy * (d + gap), d, d);
+                }
+                break;
+
+            case Tool.Highlight:                      // highlighter：粗笔带 + 下面一道笔迹
+                {
+                    using (var band = new Pen(Color.FromArgb(205, color), s * 0.40f)
+                           { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        g.DrawLine(band, new PointF(x + s * 0.34f, r.Bottom - s * 0.34f),
+                                        new PointF(r.Right - s * 0.14f, y + s * 0.24f));
+                    using (var ink = new Pen(Color.FromArgb(130, color), 1.7f)
+                           { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        g.DrawLine(ink, new PointF(x + s * 0.07f, r.Bottom - s * 0.09f),
+                                        new PointF(x + s * 0.31f, r.Bottom - s * 0.31f));
+                }
+                break;
+
+            case Tool.Number:                         // 1.circle.fill：实心圆 + 挖空的 1
+                {
+                    g.FillEllipse(fill, x + 0.4f, y + 0.4f, s - 0.8f, s - 0.8f);
+                    using var font = new Font("Segoe UI", s * 0.66f, FontStyle.Bold, GraphicsUnit.Pixel);
+                    using var knock = new SolidBrush(Color.FromArgb(32, 33, 37));
+                    var sf = (StringFormat)StringFormat.GenericTypographic.Clone();
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    using var bmp = new Bitmap(1, 1);
+                    using var mg = Graphics.FromImage(bmp);
+                    var size = mg.MeasureString("1", font, PointF.Empty, sf);
+                    g.DrawString("1", font, knock,
+                        new RectangleF(cx - size.Width / 2, cy - size.Height / 2 + s * 0.03f, size.Width, size.Height), sf);
                 }
                 break;
         }
     }
 
+    /// <summary>工具栏右侧的动作图标（撤销 / 复制 / 保存 / 贴图 / 图层 / 关闭），形状同样对齐 mac 的 SF Symbols</summary>
     void DrawActionIcon(Graphics g, Rectangle box, int action)
     {
-        var r = Rectangle.Inflate(box, -9, -9);
-        var color = Color.FromArgb(235, 235, 235);
+        var r = Rectangle.Inflate(box, -7, -7);
+        float s = r.Width;
+        float x = r.X, y = r.Y, cx = r.X + s / 2f;
+        var color = Color.FromArgb(232, 232, 235);
         using var pen = IconPen(color);
+        using var fill = new SolidBrush(color);
         switch (action)
         {
-            case 20: // 撤销
-                g.DrawArc(pen, r.Left, r.Top, r.Width, r.Height, 40, 280);
-                g.DrawLine(pen, r.Left + 1, r.Top + r.Height / 2, r.Left + 7, r.Top + r.Height / 2 - 5);
-                g.DrawLine(pen, r.Left + 1, r.Top + r.Height / 2, r.Left + 6, r.Top + r.Height / 2 + 5);
+            case 20: // 撤销 arrow.uturn.backward：一段圆弧 + 左下的箭头
+                {
+                    var rect = new RectangleF(x + 1.5f, y + s * 0.16f, s - 3f, s * 0.68f);
+                    g.DrawArc(pen, rect, 200, 250);
+                    // 弧的起点（200°）上按切线方向画箭头
+                    double th = 200 * Math.PI / 180.0;
+                    float rx = rect.Width / 2f, ry = rect.Height / 2f;
+                    var p0 = new PointF(rect.X + rx + (float)(rx * Math.Cos(th)), rect.Y + ry + (float)(ry * Math.Sin(th)));
+                    var p1 = new PointF(rect.X + rx + (float)(rx * Math.Cos(th + 0.25)), rect.Y + ry + (float)(ry * Math.Sin(th + 0.25)));
+                    HeadAt(g, pen, p0, p1, s * 0.30f);
+                }
                 break;
-            case 21: // 复制
-                g.DrawRectangle(pen, r.Left, r.Top + 3, r.Width - 4, r.Height - 4);
-                g.DrawRectangle(pen, r.Left + 4, r.Top, r.Width - 4, r.Height - 4);
+
+            case 21: // 复制 doc.on.doc：两张叠起来的纸
+                using (var back = Round(new RectangleF(x + 4.2f, y + 0.6f, s - 4.8f, s - 4.8f), 2.6f))
+                    g.DrawPath(pen, back);
+                using (var front = Round(new RectangleF(x + 0.6f, y + 4.2f, s - 4.8f, s - 4.8f), 2.6f))
+                using (var cover = new SolidBrush(BarBg))
+                {
+                    g.FillPath(cover, front);
+                    g.DrawPath(pen, front);
+                }
                 break;
-            case 22: // 保存
-                g.DrawLine(pen, r.Left + r.Width / 2, r.Top, r.Left + r.Width / 2, r.Bottom - 5);
-                g.DrawLine(pen, r.Left + r.Width / 2 - 5, r.Bottom - 10, r.Left + r.Width / 2, r.Bottom - 5);
-                g.DrawLine(pen, r.Left + r.Width / 2 + 5, r.Bottom - 10, r.Left + r.Width / 2, r.Bottom - 5);
-                g.DrawLine(pen, r.Left, r.Bottom, r.Right, r.Bottom);
+
+            case 22: // 保存 square.and.arrow.down：向下的箭头 + 托盘
+                {
+                    var tip = new PointF(cx, y + s * 0.56f);
+                    g.DrawLine(pen, new PointF(cx, y + 1.6f), tip);
+                    HeadAt(g, pen, tip, new PointF(cx, y + 1.6f), s * 0.32f);
+                    g.DrawLines(pen, new[]
+                    {
+                        new PointF(x + 1.6f, y + s * 0.60f),
+                        new PointF(x + 1.6f, r.Bottom - 1.6f),
+                        new PointF(r.Right - 1.6f, r.Bottom - 1.6f),
+                        new PointF(r.Right - 1.6f, y + s * 0.60f)
+                    });
+                }
                 break;
-            case 23: // 贴图（图钉）
-                g.DrawEllipse(pen, r.Left + 3, r.Top, r.Width - 6, r.Height - 8);
-                g.DrawLine(pen, r.Left + r.Width / 2, r.Top + r.Height - 8, r.Left + r.Width / 2, r.Bottom);
+
+            case 23: // 贴图 pin：图钉（圆顶 + 收窄的帽身 + 针）
+                {
+                    using (var dome = new GraphicsPath())
+                    {
+                        dome.AddArc(cx - s * 0.26f, y + s * 0.04f, s * 0.52f, s * 0.52f, 180, 180);
+                        g.DrawPath(pen, dome);
+                    }
+                    g.DrawLine(pen, new PointF(cx - s * 0.26f, y + s * 0.30f), new PointF(cx - s * 0.08f, y + s * 0.56f));
+                    g.DrawLine(pen, new PointF(cx + s * 0.26f, y + s * 0.30f), new PointF(cx + s * 0.08f, y + s * 0.56f));
+                    g.DrawLine(pen, new PointF(cx - s * 0.08f, y + s * 0.56f), new PointF(cx + s * 0.08f, y + s * 0.56f));
+                    g.DrawLine(pen, new PointF(cx, y + s * 0.56f), new PointF(cx, y + s * 0.94f));
+                }
                 break;
-            case 25: // 图层（三条堆叠的线，最上面一条短一些）
-                g.DrawLine(pen, r.Left, r.Top + 2, r.Right, r.Top + 2);
-                g.DrawLine(pen, r.Left, r.Top + r.Height / 2, r.Right, r.Top + r.Height / 2);
-                g.DrawLine(pen, r.Left, r.Bottom - 2, r.Left + r.Width * 2 / 3, r.Bottom - 2);
+
+            case 25: // 图层：三张叠起来的纸
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(x + 1.6f, y + s * 0.30f), new PointF(cx, y + s * 0.06f), new PointF(r.Right - 1.6f, y + s * 0.30f),
+                    new PointF(cx, y + s * 0.54f), new PointF(x + 1.6f, y + s * 0.30f)
+                });
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(x + 1.6f, y + s * 0.62f), new PointF(cx, y + s * 0.86f),
+                    new PointF(r.Right - 1.6f, y + s * 0.62f)
+                });
                 break;
-            case 24: // 关闭
+
+            case 24: // 关闭 xmark
                 using (var red = IconPen(Color.FromArgb(255, 69, 58)))
                 {
-                    g.DrawLine(red, r.Left, r.Top, r.Right, r.Bottom);
-                    g.DrawLine(red, r.Right, r.Top, r.Left, r.Bottom);
+                    g.DrawLine(red, new PointF(x + 1.6f, y + 1.6f), new PointF(r.Right - 1.6f, r.Bottom - 1.6f));
+                    g.DrawLine(red, new PointF(r.Right - 1.6f, y + 1.6f), new PointF(x + 1.6f, r.Bottom - 1.6f));
                 }
                 break;
         }
@@ -2105,7 +2216,7 @@ class CaptureForm : Form
         }
 
         // Ctrl+1..6 换色（数字键本身是切工具）
-        if (!selecting && e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D6)
+        if (!selecting && e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D8)
         {
             SetColor(e.KeyCode - Keys.D1);
             e.SuppressKeyPress = true;
