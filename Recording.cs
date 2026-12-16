@@ -86,11 +86,26 @@ static class Recorder
         s.Stop();
     }
 
+    /// <summary>默认保存目录（视频\SnipSpot）</summary>
+    public static string DefaultVideosDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "SnipSpot");
+
+    /// <summary>实际保存目录：设置里指定过就用那个，建不出来就退回默认</summary>
     public static string VideosDir
     {
         get
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "SnipSpot");
+            var custom = (Config.RecordDir ?? "").Trim();
+            if (custom.Length > 0)
+            {
+                try
+                {
+                    Directory.CreateDirectory(custom);
+                    return custom;
+                }
+                catch (Exception) { }
+            }
+            var dir = DefaultVideosDir;
             try { Directory.CreateDirectory(dir); } catch (Exception) { }
             return dir;
         }
