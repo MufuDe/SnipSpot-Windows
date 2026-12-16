@@ -346,8 +346,10 @@ static class VideoTextRenderer
 /// <summary>把「放大 → 文字 → 水印」合成到一帧上。预览和导出都走这里，保证看到什么就是导出什么。</summary>
 static class VideoFx
 {
-    public static bool HasWork(List<VideoTextLayer> texts, List<VideoZoomLayer> zooms, List<VideoMaskLayer> masks, double t)
+    public static bool HasWork(List<VideoTextLayer> texts, List<VideoZoomLayer> zooms, List<VideoMaskLayer> masks,
+                               List<VideoDrawLayer> draws, double t)
     {
+        if (VideoDrawRenderer.HasWork(draws, t)) return true;
         if (masks != null)
             foreach (var m in masks)
                 if (m.VisibleAt(t)) return true;
@@ -372,9 +374,9 @@ static class VideoFx
 
     /// <summary>合成结果；什么都不用做时返回 null（调用方直接用原帧，省一次拷贝）</summary>
     public static Bitmap Compose(Bitmap src, List<VideoTextLayer> texts, List<VideoZoomLayer> zooms,
-                                 List<VideoMaskLayer> masks, double t)
+                                 List<VideoMaskLayer> masks, List<VideoDrawLayer> draws, double t)
     {
-        if (!HasWork(texts, zooms, masks, t)) return null;
+        if (!HasWork(texts, zooms, masks, draws, t)) return null;
 
         Bitmap result = null;
         var z = ActiveZoom(zooms, t);
@@ -411,17 +413,24 @@ static class VideoFx
                 if (m.VisibleAt(t)) VideoTextRenderer.DrawMask(g, result, m);
         }
 
+        // 标注（箭头/框/圈/高亮）盖在遮挡之上、文字之下
+        if (draws != null && draws.Count > 0)
+        {
+            using var g2 = Graphics.FromImage(result);
+            VideoDrawRenderer.DrawOnto(g2, new SizeF(result.Width, result.Height), draws, t);
+        }
+
         VideoTextRenderer.DrawOnto(result, texts, t);
         return result;
     }
 
     /// <summary>自下而上的 BGRA 帧 → 合成 → 再转回自下而上的 BGRA</summary>
     public static byte[] Apply(byte[] bgra, int w, int h, List<VideoTextLayer> texts, List<VideoZoomLayer> zooms,
-                               List<VideoMaskLayer> masks, double t)
+                               List<VideoMaskLayer> masks, List<VideoDrawLayer> draws, double t)
     {
-        if (!HasWork(texts, zooms, masks, t)) return bgra;
+        if (!HasWork(texts, zooms, masks, draws, t)) return bgra;
         using var src = VideoTextRenderer.ToBitmap(bgra, w, h);
-        using var composed = Compose(src, texts, zooms, masks, t);
+        using var composed = Compose(src, texts, zooms, masks, draws, t);
         return VideoTextRenderer.ToBgra(composed);
     }
 }
