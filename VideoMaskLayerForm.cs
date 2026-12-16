@@ -141,6 +141,7 @@ sealed class VideoMaskLayerForm : Form
         Controls.Add(cancel);
         AcceptButton = ok;
         CancelButton = cancel;
+        DarkUi.Apply(this);
 
         void SyncStyle()
         {

@@ -759,13 +759,19 @@ class CaptureForm : Form
     /// <summary>参数条里的小分段按钮</summary>
     void DrawSeg(Graphics g, Rectangle r, string[] labels, int active, Font font)
     {
+        // 未选中项也要看得清：底色提到 0.18 白、文字接近纯白，靠蓝底区分选中
         using (var pth = Round(new RectangleF(r.X, r.Y, r.Width, r.Height), 6f))
-        using (var bg = new SolidBrush(Color.FromArgb(26, 255, 255, 255)))
+        using (var bg = new SolidBrush(Color.FromArgb(46, 255, 255, 255)))
             g.FillPath(bg, pth);
+        using (var pth = Round(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), 6f))
+        using (var pen = new Pen(Color.FromArgb(70, 255, 255, 255), 1f))
+            g.DrawPath(pen, pth);
+
         int segW = r.Width / labels.Length;
         using var onBrush = new SolidBrush(Accent);
         using var onText = new SolidBrush(Color.White);
-        using var offText = new SolidBrush(Color.FromArgb(200, 255, 255, 255));
+        using var offText = new SolidBrush(Color.FromArgb(238, 240, 246));
+        using var divider = new Pen(Color.FromArgb(60, 0, 0, 0), 1f);
         for (int i = 0; i < labels.Length; i++)
         {
             var sr = new Rectangle(r.X + i * segW, r.Y, segW, r.Height);
@@ -773,6 +779,10 @@ class CaptureForm : Form
             {
                 using var pth = Round(new RectangleF(sr.X + 1, sr.Y + 1, sr.Width - 2, sr.Height - 2), 5f);
                 g.FillPath(onBrush, pth);
+            }
+            else if (i > 0 && i - 1 != active)
+            {
+                g.DrawLine(divider, sr.X, sr.Y + 4, sr.X, sr.Bottom - 4);
             }
             var size = g.MeasureString(labels[i], font);
             g.DrawString(labels[i], font, i == active ? onText : offText,
@@ -873,7 +883,7 @@ class CaptureForm : Form
         if (!paramFontRect.IsEmpty)
         {
             using (var pth = Round(new RectangleF(paramFontRect.X, paramFontRect.Y, paramFontRect.Width, paramFontRect.Height), 6f))
-            using (var b = new SolidBrush(Color.FromArgb(28, 255, 255, 255)))
+            using (var b = new SolidBrush(Color.FromArgb(46, 255, 255, 255)))
                 g.FillPath(b, pth);
             string shown = "默认";
             foreach (var (name, family) in FontChoices)

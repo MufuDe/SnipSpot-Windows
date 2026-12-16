@@ -131,6 +131,7 @@ sealed class VideoZoomLayerForm : Form
         Controls.Add(cancel);
         AcceptButton = ok;
         CancelButton = cancel;
+        DarkUi.Apply(this);
 
         ok.Click += (s, e) =>
         {
