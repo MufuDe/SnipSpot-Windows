@@ -50,6 +50,9 @@ class CaptureForm : Form
 
     // 参数条（粗细 / 字号 / 字体）
     Rectangle paramRect, paramTrack, paramValueRect, paramFontRect, paramStyleRect, paramHeadRect;
+    Rectangle flashRect = Rectangle.Empty;
+    int flashTicks;
+    System.Windows.Forms.Timer flashTimer;
     LineStyle lineStyle = LineStyle.Solid;
     ArrowHead arrowHead = ArrowHead.End;
     bool draggingParam;
@@ -247,6 +250,7 @@ class CaptureForm : Form
         using (var pen = new Pen(Color.FromArgb(0, 150, 255), 1.5f))
             g.DrawRectangle(pen, sel);
         DrawSelectedAnn(g);
+        DrawFlash(g);
         DrawHandles(g);
         DrawSizeChip(g, sel);
         DrawMovePill(g);
@@ -648,15 +652,93 @@ class CaptureForm : Form
         {
             if (tool == Tool.Text) anns[idx].FontSize = v;
             else anns[idx].Width = v;
+            FlashAnn(idx);
         }
         Invalidate();
+    }
+
+    /// <summary>选中某一条之后，工具与参数条都切到它的类型，避免「选中了矩形却在调箭头」</summary>
+    void SelectForEdit(int idx)
+    {
+        if (idx < 0 || idx >= anns.Count) return;
+        var kind = anns[idx].Kind;
+        if (kind != Tool.Number) tool = kind;
+        SyncParamsFromTarget();
+        LayoutParamBar();
+        FlashAnn(idx);
+    }
+
+    /// <summary>改完之后让那一条闪一下，让用户看见改的是哪一笔</summary>
+    void FlashAnn(int idx)
+    {
+        if (idx < 0 || idx >= anns.Count) return;
+        flashRect = Rectangle.Inflate(Renderer.Bounds(anns[idx]), 4, 4);
+        flashTicks = 7;
+        if (flashTimer == null)
+        {
+            flashTimer = new System.Windows.Forms.Timer { Interval = 45 };
+            flashTimer.Tick += (s2, e2) =>
+            {
+                flashTicks--;
+                if (flashTicks <= 0)
+                {
+                    flashTicks = 0;
+                    flashRect = Rectangle.Empty;
+                    flashTimer.Stop();
+                }
+                if (!IsDisposed) Invalidate();
+            };
+        }
+        flashTimer.Stop();
+        flashTimer.Start();
+        Invalidate();
+    }
+
+    void DrawFlash(Graphics g)
+    {
+        if (flashRect.IsEmpty || flashTicks <= 0) return;
+        int alpha = (int)(200 * (flashTicks / 7f));
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        for (int i = 3; i >= 1; i--)
+        {
+            using var p = new Pen(Color.FromArgb(Math.Max(14, alpha / (i + 1)), 255, 255, 255), 3f);
+            var r = Rectangle.Inflate(flashRect, i * 3, i * 3);
+            using var pth = Round(new RectangleF(r.X, r.Y, r.Width, r.Height), 8f);
+            g.DrawPath(p, pth);
+        }
+        using var pen = new Pen(Color.FromArgb(alpha, 0, 150, 255), 1.5f);
+        using var path = Round(new RectangleF(flashRect.X, flashRect.Y, flashRect.Width, flashRect.Height), 8f);
+        g.DrawPath(pen, path);
+    }
+
+    /// <summary>点颜色：优先改选中的那一笔，否则改最后一笔；都没有就只记成下一笔的颜色</summary>
+    void SetColor(int i)
+    {
+        colorIndex = Math.Max(0, Math.Min(Renderer.Palette.Length - 1, i));
+        int idx = (selectedAnn >= 0 && selectedAnn < anns.Count) ? selectedAnn : anns.Count - 1;
+        if (idx >= 0)
+        {
+            anns[idx].Color = Renderer.Palette[colorIndex];
+            FlashAnn(idx);
+        }
+        Invalidate();
+    }
+
+    /// <summary>[ / ] 微调当前粗细（马赛克是颗粒、文字是字号），范围跟着工具走</summary>
+    void NudgeWidth(int step)
+    {
+        int v = Math.Max(ParamMin, Math.Min(ParamMax, ParamValue + step));
+        if (v == ParamValue) return;
+        ApplyWidth(v);
+        int idx = ParamTarget();
+        if (idx >= 0) FlashAnn(idx);
     }
 
     void ApplyLineStyle(LineStyle v)
     {
         lineStyle = v;
         int idx = ParamTarget();
-        if (idx >= 0) anns[idx].LineStyle = v;
+        if (idx >= 0) { anns[idx].LineStyle = v; FlashAnn(idx); }
         Invalidate();
     }
 
@@ -664,7 +746,7 @@ class CaptureForm : Form
     {
         arrowHead = v;
         int idx = ParamTarget();
-        if (idx >= 0 && anns[idx].Kind == Tool.Arrow) anns[idx].ArrowHead = v;
+        if (idx >= 0 && anns[idx].Kind == Tool.Arrow) { anns[idx].ArrowHead = v; FlashAnn(idx); }
         Invalidate();
     }
 
@@ -700,6 +782,7 @@ class CaptureForm : Form
         {
             anns[idx].FontName = fontName;
             anns[idx].FontSize = Math.Max(10, fontSize);
+            FlashAnn(idx);
         }
         Invalidate();
     }
@@ -798,6 +881,8 @@ class CaptureForm : Form
 
     static string ActionName(int a) => a switch
     {
+        10 => "红  Ctrl+1", 11 => "黄  Ctrl+2", 12 => "绿  Ctrl+3",
+        13 => "蓝  Ctrl+4", 14 => "白  Ctrl+5", 15 => "黑  Ctrl+6",
         20 => "撤销  Ctrl+Z",
         21 => "复制  Ctrl+C",
         22 => "保存  Ctrl+S",
@@ -997,6 +1082,7 @@ class CaptureForm : Form
             {
                 case 0:
                     selectedAnn = index;
+                    SelectForEdit(index);
                     break;
                 case 1:
                     if (index >= 0 && index < anns.Count) { anns.RemoveAt(index); ReleaseFrozen(); }
@@ -1278,11 +1364,7 @@ class CaptureForm : Form
         if (hitAnn >= 0)
         {
             selectedAnn = hitAnn;
-            if (hitAnn < anns.Count && anns[hitAnn].Kind == tool)
-            {
-                SyncParamsFromTarget();
-                LayoutParamBar();
-            }
+            SelectForEdit(hitAnn);
             movingAnn = true;
             annFrom = p;
             Cursor = Cursors.SizeAll;
@@ -1769,13 +1851,7 @@ class CaptureForm : Form
         }
         else if (action < 16)
         {
-            colorIndex = action - 10;
-            // 换色改的是"当前最后一个动作"：选中了某一层就给它换，否则给最后一笔
-            if (selectedAnn >= 0 && selectedAnn < anns.Count)
-                anns[selectedAnn].Color = Renderer.Palette[colorIndex];
-            else if (anns.Count > 0)
-                anns[anns.Count - 1].Color = Renderer.Palette[colorIndex];
-            Invalidate();
+            SetColor(action - 10);
         }
         else
         {
@@ -1968,6 +2044,20 @@ class CaptureForm : Form
             return;
         }
 
+        // Ctrl+1..6 换色（数字键本身是切工具）
+        if (!selecting && e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D6)
+        {
+            SetColor(e.KeyCode - Keys.D1);
+            e.SuppressKeyPress = true;
+            return;
+        }
+        // [ / ] 微调粗细
+        if (!selecting && (e.KeyCode == Keys.OemOpenBrackets || e.KeyCode == Keys.OemCloseBrackets))
+        {
+            NudgeWidth(e.KeyCode == Keys.OemCloseBrackets ? 1 : -1);
+            e.SuppressKeyPress = true;
+            return;
+        }
         if (!selecting && !toolbarHidden && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D7)
         {
             tool = (Tool)(e.KeyCode - Keys.D1);
@@ -2077,6 +2167,14 @@ class CaptureForm : Form
         Config.RecordRecent(path, pos.X, pos.Y, 1f);
         PinForm.Create(bmp, pos);
         CloseAll();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        flashTimer?.Stop();
+        flashTimer?.Dispose();
+        flashTimer = null;
+        base.OnFormClosed(e);
     }
 
     public static void CloseAll()
