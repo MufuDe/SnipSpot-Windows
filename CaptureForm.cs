@@ -42,6 +42,7 @@ class CaptureForm : Form
 
     int handle = -1;
     Rectangle handleBase;
+    Point handleGrab;               // 按下点到把手中心的偏移，拖动时保证不跳
     bool movingSel;
     Point moveFrom;
     Rectangle moveBase;
@@ -58,6 +59,12 @@ class CaptureForm : Form
     ArrowHead arrowHead = ArrowHead.End;
     bool draggingParam;
     bool toolbarHidden;
+    /// <summary>工具栏 / 参数条的缩放（设置里可调，高分屏看着太小就调大）</summary>
+    static float UI => Math.Max(0.75f, Math.Min(1.5f, Config.ToolbarScale));
+    /// <summary>工具栏绘制用的是放大后的坐标系，命中测试要把鼠标点换算回去</summary>
+    static Point ToUI(Point p) => new Point((int)Math.Round(p.X / UI), (int)Math.Round(p.Y / UI));
+    int BaseW => (int)Math.Round(Width / UI);
+    int BaseH => (int)Math.Round(Height / UI);
     Bitmap frozen;                 // 冻结底图：第一条标注落下时锁住，之后屏幕新内容不再进来
     int hovered = -1;
 
@@ -255,8 +262,14 @@ class CaptureForm : Form
         DrawHandles(g);
         DrawSizeChip(g, sel);
         DrawMovePill(g);
-        if (!toolbarHidden) DrawToolbar(g);
-        if (!toolbarHidden) DrawParamBar(g);
+        if (!toolbarHidden)
+        {
+            var st = g.Save();
+            g.ScaleTransform(UI, UI);
+            DrawToolbar(g);
+            DrawParamBar(g);
+            g.Restore(st);
+        }
         if (!toolbarHidden && layersOpen) DrawLayers(g);
         else DrawHiddenHint(g);
     }
@@ -528,10 +541,14 @@ class CaptureForm : Form
         toolbarItems.Clear();
         const int h = 44, btn = 32, gap = 4, dot = 18, colorCount = 6;
         int width = 12 + 8 * (btn + gap) + 8 + colorCount * 20 + 6 + 6 * (btn + gap) + 12;
-        int y;
-        if (sel.Bottom + h + 12 < Height - 10) y = sel.Bottom + 12;
-        else y = Math.Max(10, sel.Top - h - 12);
-        int x = Math.Max(8, Math.Min(sel.Left + (sel.Width - width) / 2, Width - width - 8));
+        int physW = (int)Math.Round(width * UI), physH = (int)Math.Round(h * UI);
+        int physY;
+        if (sel.Bottom + physH + 12 < Height - 10) physY = sel.Bottom + 12;
+        else physY = Math.Max(10, sel.Top - physH - 12);
+        int physX = Math.Max(8, Math.Min(sel.Left + (sel.Width - physW) / 2, Width - physW - 8));
+        // 绘制时整体乘了 UI，所以这里换算成基准坐标
+        int y = (int)Math.Round(physY / UI);
+        int x = (int)Math.Round(physX / UI);
         toolbarRect = new Rectangle(x, y, width, h);
 
         int cursor = x + 12;
@@ -599,8 +616,8 @@ class CaptureForm : Form
         int w = pad + 30 + 112 + 34 + (isText ? 108 : 0)
                 + (showStyle ? 86 : 0) + (showHead ? 130 : 0) + pad;
         int y = toolbarRect.Bottom + 6;
-        if (y + h > Height - 6) y = Math.Max(6, toolbarRect.Top - h - 6);
-        int x = Math.Max(8, Math.Min(toolbarRect.X + (toolbarRect.Width - w) / 2, Width - w - 8));
+        if (y + h > BaseH - 6) y = Math.Max(6, toolbarRect.Top - h - 6);
+        int x = Math.Max(8, Math.Min(toolbarRect.X + (toolbarRect.Width - w) / 2, BaseW - w - 8));
         paramRect = new Rectangle(x, y, w, h);
 
         int cx = x + pad + 30;
@@ -1140,7 +1157,7 @@ class CaptureForm : Form
         var size = g.MeasureString(text, font);
         int w = (int)size.Width + 16, h = (int)size.Height + 8;
         int x = anchor.X + anchor.Width / 2 - w / 2;
-        x = Math.Max(4, Math.Min(x, Width - w - 4));
+        x = Math.Max(4, Math.Min(x, BaseW - w - 4));
         int y = anchor.Y - h - 8;
         if (y < 4) y = anchor.Bottom + 8;
 
@@ -1260,9 +1277,11 @@ class CaptureForm : Form
 
     int HitToolbar(Point p)
     {
-        if (toolbarHidden || !toolbarRect.Contains(p)) return -1;
+        if (toolbarHidden) return -1;
+        var q = ToUI(p);
+        if (!toolbarRect.Contains(q)) return -1;
         foreach (var (rect, action) in toolbarItems)
-            if (rect.Contains(p)) return action;
+            if (rect.Contains(q)) return action;
         return -1;
     }
 
@@ -1318,28 +1337,31 @@ class CaptureForm : Form
             {
                 handle = hh;
                 handleBase = sel;
+                var hc = HandleCenter(hh);
+                handleGrab = new Point(p.X - hc.X, p.Y - hc.Y);
                 return;
             }
             return;
         }
 
         // 参数条：滑杆拖动 / 字体下拉
-        if (!paramRect.IsEmpty && paramRect.Contains(p))
+        var ui = ToUI(p);
+        if (!paramRect.IsEmpty && paramRect.Contains(ui))
         {
-            if (!paramFontRect.IsEmpty && paramFontRect.Contains(p)) { ShowFontMenu(p); return; }
-            if (!paramStyleRect.IsEmpty && paramStyleRect.Contains(p))
+            if (!paramFontRect.IsEmpty && paramFontRect.Contains(ui)) { ShowFontMenu(p); return; }
+            if (!paramStyleRect.IsEmpty && paramStyleRect.Contains(ui))
             {
-                ApplyLineStyle(p.X < paramStyleRect.X + paramStyleRect.Width / 2 ? LineStyle.Solid : LineStyle.Dashed);
+                ApplyLineStyle(ui.X < paramStyleRect.X + paramStyleRect.Width / 2 ? LineStyle.Solid : LineStyle.Dashed);
                 return;
             }
-            if (!paramHeadRect.IsEmpty && paramHeadRect.Contains(p))
+            if (!paramHeadRect.IsEmpty && paramHeadRect.Contains(ui))
             {
-                int seg = Math.Max(0, Math.Min(3, (p.X - paramHeadRect.X) / Math.Max(1, paramHeadRect.Width / 4)));
+                int seg = Math.Max(0, Math.Min(3, (ui.X - paramHeadRect.X) / Math.Max(1, paramHeadRect.Width / 4)));
                 ApplyArrowHead((ArrowHead)seg);
                 return;
             }
             draggingParam = true;
-            ParamFromX(p.X);
+            ParamFromX(ui.X);
             Cursor = Cursors.Hand;
             return;
         }
@@ -1374,6 +1396,8 @@ class CaptureForm : Form
         {
             handle = h;
             handleBase = sel;
+            var hc = HandleCenter(h);
+            handleGrab = new Point(p.X - hc.X, p.Y - hc.Y);
             return;
         }
 
@@ -1457,18 +1481,21 @@ class CaptureForm : Form
 
         if (handle >= 0)
         {
-            var r = handleBase;
-            int dx = p.X - MoveOrigin(handle, r).X;
-            int dy = p.Y - MoveOrigin(handle, r).Y;
-            int left = r.Left, top = r.Top, right = r.Right, bottom = r.Bottom;
-            if (HandleDirs[handle * 2] < 0) left += dx;
-            if (HandleDirs[handle * 2] > 0) right += dx;
-            if (HandleDirs[handle * 2 + 1] < 0) top += dy;
-            if (HandleDirs[handle * 2 + 1] > 0) bottom += dy;
-            sel = Rectangle.FromLTRB(Math.Min(left, right), Math.Min(top, bottom),
-                                     Math.Max(left, right), Math.Max(top, bottom));
-            if (lockAspect) sel = ApplyAspect(sel, HandleDirs[handle * 2], HandleDirs[handle * 2 + 1]);
-            handleBase = sel;
+            // 老写法用「对边」当原点算增量，结果每次移动都把整框宽度叠加上去，
+            // 拖一下就一路胀到屏幕边缘。改成绝对定位：按住的把手跟手走，对边钉死。
+            int dirX = HandleDirs[handle * 2], dirY = HandleDirs[handle * 2 + 1];
+            int px = Math.Max(0, Math.Min(Width, p.X - handleGrab.X));
+            int py = Math.Max(0, Math.Min(Height, p.Y - handleGrab.Y));
+            int left = handleBase.Left, top = handleBase.Top;
+            int right = handleBase.Right, bottom = handleBase.Bottom;
+            if (dirX < 0) left = px;
+            else if (dirX > 0) right = px;
+            if (dirY < 0) top = py;
+            else if (dirY > 0) bottom = py;
+            if (right - left < 8 || bottom - top < 8) return;   // 太薄就停在临界，不翻转
+            var next = Rectangle.FromLTRB(left, top, right, bottom);
+            if (lockAspect) next = ApplyAspect(next, dirX, dirY);
+            sel = next;
             LayoutToolbar();
             Invalidate();
             return;
@@ -1512,7 +1539,7 @@ class CaptureForm : Form
 
         if (draggingParam)
         {
-            ParamFromX(p.X);
+            ParamFromX(ToUI(p).X);
             return;
         }
 
@@ -1523,7 +1550,7 @@ class CaptureForm : Form
             Invalidate();
         }
 
-        if (e.Button == MouseButtons.None && !paramRect.IsEmpty && paramRect.Contains(p))
+        if (e.Button == MouseButtons.None && !paramRect.IsEmpty && paramRect.Contains(ToUI(p)))
             Cursor = Cursors.Hand;
         else if (e.Button == MouseButtons.None &&
             (sizeWidthRect.Contains(p) || sizeHeightRect.Contains(p) || sizeLockRect.Contains(p)))
@@ -1649,9 +1676,6 @@ class CaptureForm : Form
         menu.Show(this, at);
     }
 
-    Point MoveOrigin(int h, Rectangle r) => new Point(
-        HandleDirs[h * 2] < 0 ? r.Right : r.Left,
-        HandleDirs[h * 2 + 1] < 0 ? r.Bottom : r.Top);
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
@@ -1878,14 +1902,14 @@ class CaptureForm : Form
 
     void ExecuteToolbar(int action)
     {
-        if (action < 7)
+        if (action >= 0 && action < 8)
         {
             tool = (Tool)action;
             SyncParamsFromTarget();
             LayoutParamBar();
             Invalidate();
         }
-        else if (action < 16)
+        else if (action >= 10 && action < 16)
         {
             SetColor(action - 10);
         }
