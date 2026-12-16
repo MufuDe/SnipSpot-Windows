@@ -21,6 +21,20 @@ sealed class VideoEditorForm : Form
     readonly List<VideoZoomLayer> zooms = new List<VideoZoomLayer>();
     readonly List<VideoMaskLayer> masks = new List<VideoMaskLayer>();
     readonly List<VideoFreezeLayer> freezes = new List<VideoFreezeLayer>();
+    readonly List<VideoDrawLayer> draws = new List<VideoDrawLayer>();
+    readonly ListBox drawList;
+    readonly List<ShapePick> shapePicks = new List<ShapePick>();
+    readonly SwatchRow drawSwatches;
+    readonly ParamBar drawWidth;
+    VShape currentShape = VShape.Arrow;
+    Color currentColor = Color.FromArgb(255, 59, 48);
+    int currentWidthPx = 9;
+    int penWidthPx = 9, hlWidthPx = 24;
+    VideoDrawLayer ghost;
+    bool drawing, movingDraw;
+    double dragX, dragY, fromX1, fromY1, fromX2, fromY2;
+    int selDraw = -1;
+    bool syncingDraw;
     readonly System.Windows.Forms.Timer previewTimer;
     int previewGeneration;
     Bitmap previewBmp;
@@ -37,7 +51,7 @@ sealed class VideoEditorForm : Form
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(30, 31, 35);
-        ClientSize = new Size(820, 630);
+        ClientSize = new Size(820, 668);
         KeyPreview = true;
         TopMost = true;
 
@@ -58,6 +72,7 @@ sealed class VideoEditorForm : Form
             BorderStyle = BorderStyle.FixedSingle,
             SizeMode = PictureBoxSizeMode.Zoom
         };
+        preview.Cursor = Cursors.Cross;
         Controls.Add(preview);
 
         playhead = new TrackBar
@@ -78,6 +93,70 @@ sealed class VideoEditorForm : Form
             Bounds = new Rectangle(20, 348, 480, 18)
         };
         Controls.Add(timeLbl);
+
+        // ---- 左：画标注的工具 ----
+        Controls.Add(new Label
+        {
+            Text = "在预览上拖一下就能画（先选形状）；点中已有标注可以拖着挪位置",
+            ForeColor = Color.FromArgb(146, 148, 156),
+            Font = new Font("Microsoft YaHei UI", 8.5f),
+            Bounds = new Rectangle(20, 366, 480, 20)
+        });
+
+        var shapes = new[] { VShape.Arrow, VShape.Rect, VShape.Ellipse, VShape.Highlight };
+        for (int i = 0; i < shapes.Length; i++)
+        {
+            var pick = new ShapePick
+            {
+                Shape = shapes[i],
+                Font = new Font("Microsoft YaHei UI", 9f),
+                Bounds = new Rectangle(20 + i * 120, 390, 114, 30),
+                Selected = shapes[i] == currentShape
+            };
+            pick.Click += (s, e) =>
+            {
+                var next = ((ShapePick)s).Shape;
+                if (next == VShape.Highlight && currentShape != VShape.Highlight) { penWidthPx = currentWidthPx; currentWidthPx = hlWidthPx; }
+                else if (next != VShape.Highlight && currentShape == VShape.Highlight) { hlWidthPx = currentWidthPx; currentWidthPx = penWidthPx; }
+                currentShape = next;
+                foreach (var q in shapePicks) q.Selected = q.Shape == currentShape;
+                drawWidth.SetRange(2, 120, currentWidthPx);
+                ApplyDrawStyleToSelection();
+                UpdateDrawHint();
+            };
+            shapePicks.Add(pick);
+            Controls.Add(pick);
+        }
+
+        drawSwatches = new SwatchRow
+        {
+            Bounds = new Rectangle(20, 428, 480, 24),
+            SelectedIndex = SwatchRow.Palette.Length > 0 ? 0 : 0
+        };
+        drawSwatches.Picked += c =>
+        {
+            currentColor = c;
+            ApplyDrawStyleToSelection();
+        };
+
+        currentColor = drawSwatches.SelectedColor;
+        Controls.Add(drawSwatches);
+
+        drawWidth = new ParamBar
+        {
+            Bounds = new Rectangle(20, 458, 480, 34),
+            Caption = "线宽",
+            Suffix = " px",
+            Font = new Font("Microsoft YaHei UI", 9f)
+        };
+        drawWidth.SetRange(2, 120, currentWidthPx);
+        drawWidth.ValueChanged += v =>
+        {
+            currentWidthPx = v;
+            if (currentShape == VShape.Highlight) hlWidthPx = v; else penWidthPx = v;
+            ApplyDrawStyleToSelection();
+        };
+        Controls.Add(drawWidth);
 
         // ---- 右：文字图层 ----
         Controls.Add(new Label
@@ -182,9 +261,35 @@ sealed class VideoEditorForm : Form
         AddSmallButton("编辑", 612, 528, 92, EditFreeze);
         AddSmallButton("删除", 708, 528, 92, DeleteFreeze);
 
+        // ---- 画面标注（箭头/矩形/椭圆/高亮）----
+        Controls.Add(new Label
+        {
+            Text = "画面标注（在预览上拖着画）",
+            ForeColor = Color.FromArgb(180, 182, 190),
+            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+            Bounds = new Rectangle(516, 562, 280, 20)
+        });
+
+        drawList = new ListBox
+        {
+            Bounds = new Rectangle(516, 582, 284, 56),
+            Font = new Font("Microsoft YaHei UI", 9f),
+            BackColor = Color.FromArgb(44, 46, 52),
+            ForeColor = Color.FromArgb(235, 235, 238),
+            BorderStyle = BorderStyle.None,
+            IntegralHeight = false
+        };
+        drawList.SelectedIndexChanged += (s, e) => SyncFromDrawSelection();
+        drawList.DoubleClick += (s, e) => EditDraw();
+        Controls.Add(drawList);
+
+        AddSmallButton("编辑", 516, 642, 92, EditDraw);
+        AddSmallButton("删除", 612, 642, 92, DeleteDraw);
+        AddSmallButton("清空标注", 708, 642, 92, ClearDraws);
+
         // ---- 下：区间 / 倍速 / 进度 ----
-        Controls.Add(MakeLabel("起点", 20, 372));
-        startBox = MakeNum(this.duration, 0, 80, 372);
+        Controls.Add(MakeLabel("起点", 20, 506));
+        startBox = MakeNum(this.duration, 0, 80, 506);
         startBox.ValueChanged += (s, e) =>
         {
             if (startBox.Value > endBox.Value - 0.2m) endBox.Value = Math.Min((decimal)this.duration, startBox.Value + 0.2m);
@@ -192,8 +297,8 @@ sealed class VideoEditorForm : Form
         };
         Controls.Add(startBox);
 
-        Controls.Add(MakeLabel("终点", 210, 372));
-        endBox = MakeNum(this.duration, (decimal)this.duration, 270, 372);
+        Controls.Add(MakeLabel("终点", 210, 506));
+        endBox = MakeNum(this.duration, (decimal)this.duration, 270, 506);
         endBox.ValueChanged += (s, e) =>
         {
             if (endBox.Value < startBox.Value + 0.2m) startBox.Value = Math.Max(0, endBox.Value - 0.2m);
@@ -201,11 +306,11 @@ sealed class VideoEditorForm : Form
         };
         Controls.Add(endBox);
 
-        Controls.Add(MakeLabel("倍速", 400, 372));
+        Controls.Add(MakeLabel("倍速", 400, 506));
         speedBox = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Bounds = new Rectangle(460, 370, 100, 28),
+            Bounds = new Rectangle(460, 504, 100, 28),
             Font = new Font("Microsoft YaHei UI", 9f),
             BackColor = Color.FromArgb(48, 50, 56),
             ForeColor = Color.FromArgb(235, 235, 238)
@@ -220,11 +325,11 @@ sealed class VideoEditorForm : Form
             Text = "",
             ForeColor = Color.FromArgb(150, 152, 160),
             Font = new Font("Microsoft YaHei UI", 9f),
-            Bounds = new Rectangle(20, 566, 780, 20)
+            Bounds = new Rectangle(20, 570, 780, 20)
         };
         Controls.Add(status);
 
-        bar = new ProgressBar { Bounds = new Rectangle(20, 590, 780, 10), Minimum = 0, Maximum = 100 };
+        bar = new ProgressBar { Bounds = new Rectangle(20, 596, 780, 10), Minimum = 0, Maximum = 100 };
         Controls.Add(bar);
 
         mp4Btn = MakeButton("导出 MP4", 20, Color.FromArgb(10, 132, 255), 110, ExportMp4);
@@ -235,6 +340,11 @@ sealed class VideoEditorForm : Form
             if (busy) { cancelling = true; status.Text = "正在取消…"; return; }
             Close();
         };
+
+        preview.MouseDown += PreviewDown;
+        preview.MouseMove += PreviewMove;
+        preview.MouseUp += PreviewUp;
+        preview.Paint += PreviewPaint;
 
         previewTimer = new System.Windows.Forms.Timer { Interval = 120 };
         previewTimer.Tick += (s, e) => { previewTimer.Stop(); RenderPreview(); };
@@ -308,7 +418,7 @@ sealed class VideoEditorForm : Form
             ForeColor = Color.White,
             BackColor = back,
             Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
-            Bounds = new Rectangle(x, 612, w, 32),
+            Bounds = new Rectangle(x, 620, w, 32),
             Cursor = Cursors.Hand
         };
         b.FlatAppearance.BorderSize = 0;
@@ -356,6 +466,7 @@ sealed class VideoEditorForm : Form
         var snapshot = new List<VideoTextLayer>(layers);
         var zoomSnapshot = new List<VideoZoomLayer>(zooms);
         var maskSnapshot = new List<VideoMaskLayer>(masks);
+        var drawSnapshot = new List<VideoDrawLayer>(draws);
 
         Task.Run(() =>
         {
@@ -374,7 +485,8 @@ sealed class VideoEditorForm : Form
                 }
                 if (last == null) return;
                 using var raw = VideoTextRenderer.ToBitmap(last, src.Width, src.Height);
-                bmp = VideoFx.Compose(raw, snapshot, zoomSnapshot, maskSnapshot, lastTs / 10_000_000.0) ?? new Bitmap(raw);
+                bmp = VideoFx.Compose(raw, snapshot, zoomSnapshot, maskSnapshot, drawSnapshot,
+                                      lastTs / 10_000_000.0) ?? new Bitmap(raw);
             }
             catch (Exception)
             {
@@ -391,6 +503,7 @@ sealed class VideoEditorForm : Form
                     previewBmp?.Dispose();
                     previewBmp = bmp;
                     preview.Image = bmp;
+                    preview.Invalidate();
                     RefreshLayerHint();
                 }));
             }
@@ -401,10 +514,11 @@ sealed class VideoEditorForm : Form
     void RefreshLayerHint()
     {
         if (status == null || busy) return;
-        status.Text = layers.Count == 0 && zooms.Count == 0 && masks.Count == 0 && freezes.Count == 0
-            ? "还没有图层；右侧可以加文字 / 水印 / 放大 / 遮挡 / 定格"
+        status.Text = layers.Count == 0 && zooms.Count == 0 && masks.Count == 0 && freezes.Count == 0 && draws.Count == 0
+            ? "还没有图层；右侧可以加文字 / 放大 / 遮挡 / 定格，预览上可以直接画箭头和框"
             : "文字 " + layers.Count + " · 放大 " + zooms.Count + " · 遮挡 " + masks.Count +
               (freezes.Count > 0 ? " · 定格 " + freezes.Count : "") +
+              (draws.Count > 0 ? " · 标注 " + draws.Count : "") +
               " · 当前预览 " + CurrentTime.ToString("0.0") + "s";
     }
 
@@ -540,6 +654,261 @@ sealed class VideoEditorForm : Form
         RebuildMaskList(Math.Min(i, masks.Count - 1));
     }
 
+    // ---------- 画面标注 ----------
+
+    void RebuildDrawList(int select = -1)
+    {
+        syncingDraw = true;
+        drawList.BeginUpdate();
+        drawList.Items.Clear();
+        foreach (var d in draws) drawList.Items.Add(d.Describe(duration));
+        drawList.EndUpdate();
+        if (select >= 0 && select < drawList.Items.Count) drawList.SelectedIndex = select;
+        else if (draws.Count == 0) drawList.SelectedIndex = -1;
+        syncingDraw = false;
+        selDraw = drawList.SelectedIndex;
+        preview.Invalidate();
+        SchedulePreview();
+        RefreshLayerHint();
+    }
+
+    void UpdateDrawHint()
+    {
+        string how;
+        switch (currentShape)
+        {
+            case VShape.Rect: how = "拖出一个矩形"; break;
+            case VShape.Ellipse: how = "拖出一个椭圆"; break;
+            case VShape.Highlight: how = "拖一道高亮"; break;
+            default: how = "从尾巴拖到箭头尖"; break;
+        }
+        status.Text = "当前工具：" + currentShape.Title() + "（" + how + "，" + currentWidthPx + " px）";
+    }
+
+    void SyncFromDrawSelection()
+    {
+        if (syncingDraw) return;
+        selDraw = drawList.SelectedIndex;
+        if (selDraw >= 0 && selDraw < draws.Count)
+        {
+            var d = draws[selDraw];
+            currentShape = d.Shape;
+            currentColor = d.Color;
+            currentWidthPx = VideoDrawRenderer.PxAt1080(d);
+            if (d.Shape == VShape.Highlight) hlWidthPx = currentWidthPx; else penWidthPx = currentWidthPx;
+            syncingDraw = true;
+            foreach (var p in shapePicks) p.Selected = p.Shape == currentShape;
+            drawSwatches.SelectedIndex = NearestSwatch(d.Color);
+            drawWidth.SetRange(2, 120, currentWidthPx);
+            syncingDraw = false;
+        }
+        preview.Invalidate();
+    }
+
+    static int NearestSwatch(Color c)
+    {
+        int best = 0;
+        double bd = double.MaxValue;
+        for (int i = 0; i < SwatchRow.Palette.Length; i++)
+        {
+            var p = SwatchRow.Palette[i];
+            double d = Math.Pow(p.R - c.R, 2) + Math.Pow(p.G - c.G, 2) + Math.Pow(p.B - c.B, 2);
+            if (d < bd) { bd = d; best = i; }
+        }
+        return best;
+    }
+
+    /// <summary>改颜色/线宽：选中了就改选中的那条，没选就只影响下一笔</summary>
+    void ApplyDrawStyleToSelection()
+    {
+        if (syncingDraw) return;
+        if (selDraw >= 0 && selDraw < draws.Count)
+        {
+            var d = draws[selDraw];
+            d.Shape = currentShape;
+            d.Color = currentColor;
+            VideoDrawRenderer.SetPxAt1080(d, currentWidthPx);
+            RebuildDrawList(selDraw);
+        }
+        else
+        {
+            UpdateDrawHint();
+        }
+        preview.Invalidate();
+    }
+
+    void EditDraw()
+    {
+        int i = drawList.SelectedIndex;
+        if (i < 0 || i >= draws.Count) return;
+        using var dlg = new VideoShapeLayerForm(draws[i], duration);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RebuildDrawList(i);
+        SyncFromDrawSelection();
+    }
+
+    void DeleteDraw()
+    {
+        int i = drawList.SelectedIndex;
+        if (i < 0 || i >= draws.Count) return;
+        draws.RemoveAt(i);
+        selDraw = -1;
+        RebuildDrawList(Math.Min(i, draws.Count - 1));
+    }
+
+    void ClearDraws()
+    {
+        if (draws.Count == 0) return;
+        draws.Clear();
+        selDraw = -1;
+        RebuildDrawList();
+    }
+
+    // ---------- 预览上的坐标换算 ----------
+
+    bool ImageGeometry(out float scale, out float ox, out float oy, out float iw, out float ih)
+    {
+        scale = 0; ox = oy = iw = ih = 0;
+        var img = preview.Image;
+        if (img == null || preview.ClientSize.Width < 4 || preview.ClientSize.Height < 4) return false;
+        iw = img.Width; ih = img.Height;
+        scale = Math.Min(preview.ClientSize.Width / iw, preview.ClientSize.Height / ih);
+        ox = (preview.ClientSize.Width - iw * scale) / 2;
+        oy = (preview.ClientSize.Height - ih * scale) / 2;
+        return scale > 0;
+    }
+
+    bool ToNorm(Point pt, out double nx, out double ny)
+    {
+        nx = ny = 0;
+        if (!ImageGeometry(out var sc, out var ox, out var oy, out var iw, out var ih)) return false;
+        double rx = (pt.X - ox) / (iw * sc), ry = (pt.Y - oy) / (ih * sc);
+        // 点在黑边（letterbox）上不算，免得在画面外拖出奇怪的东西
+        if (rx < -0.01 || ry < -0.01 || rx > 1.01 || ry > 1.01) return false;
+        nx = Math.Clamp(rx, 0, 1);
+        ny = Math.Clamp(ry, 0, 1);
+        return true;
+    }
+
+    int HitDraw(double nx, double ny)
+    {
+        for (int i = draws.Count - 1; i >= 0; i--)
+        {
+            var d = draws[i];
+            if (!d.VisibleAt(CurrentTime)) continue;
+            if (d.HitTest(nx, ny, d.HotWidthRel + 0.02)) return i;
+        }
+        return -1;
+    }
+
+    void PreviewDown(object s, MouseEventArgs e)
+    {
+        if (busy || e.Button != MouseButtons.Left) return;
+        if (!ToNorm(e.Location, out var nx, out var ny)) return;
+
+        int hit = HitDraw(nx, ny);
+        if (hit >= 0)
+        {
+            // 点中已有的标注：拖它挪位置
+            selDraw = hit;
+            syncingDraw = true;
+            drawList.SelectedIndex = hit;
+            syncingDraw = false;
+            SyncFromDrawSelection();
+            var d = draws[hit];
+            movingDraw = true;
+            dragX = nx; dragY = ny;
+            fromX1 = d.X1; fromY1 = d.Y1; fromX2 = d.X2; fromY2 = d.Y2;
+            return;
+        }
+
+        drawing = true;
+        ghost = new VideoDrawLayer
+        {
+            Shape = currentShape,
+            Color = currentColor,
+            X1 = nx, Y1 = ny, X2 = nx, Y2 = ny,
+            StartSec = Math.Round(Math.Max(0, Math.Min(CurrentTime, Math.Max(0, duration - 0.1))), 1),
+            EndSec = duration
+        };
+        VideoDrawRenderer.SetPxAt1080(ghost, currentWidthPx);
+    }
+
+    void PreviewMove(object s, MouseEventArgs e)
+    {
+        if (!drawing && !movingDraw) return;
+        if (!ToNorm(e.Location, out var nx, out var ny)) return;
+
+        if (drawing && ghost != null)
+        {
+            ghost.X2 = nx;
+            ghost.Y2 = ny;
+        }
+        else if (movingDraw && selDraw >= 0 && selDraw < draws.Count)
+        {
+            double dx = nx - dragX, dy = ny - dragY;
+            var d = draws[selDraw];
+            d.X1 = Math.Clamp(fromX1 + dx, 0, 1);
+            d.Y1 = Math.Clamp(fromY1 + dy, 0, 1);
+            d.X2 = Math.Clamp(fromX2 + dx, 0, 1);
+            d.Y2 = Math.Clamp(fromY2 + dy, 0, 1);
+        }
+        preview.Invalidate();
+    }
+
+    void PreviewUp(object s, MouseEventArgs e)
+    {
+        if (drawing && ghost != null)
+        {
+            drawing = false;
+            bool tiny = Math.Abs(ghost.X2 - ghost.X1) < 0.012 && Math.Abs(ghost.Y2 - ghost.Y1) < 0.012;
+            if (!tiny)
+            {
+                draws.Add(ghost);
+                ghost = null;
+                RebuildDrawList(draws.Count - 1);
+                SyncFromDrawSelection();
+            }
+            else
+            {
+                ghost = null;
+                preview.Invalidate();
+            }
+        }
+        else if (movingDraw)
+        {
+            movingDraw = false;
+            RebuildDrawList(selDraw);
+        }
+    }
+
+    void PreviewPaint(object s, PaintEventArgs e)
+    {
+        if (!ImageGeometry(out var sc, out var ox, out var oy, out var iw, out var ih)) return;
+        var g = e.Graphics;
+        var state = g.Save();
+        g.TranslateTransform(ox, oy);
+        var frame = new SizeF(iw * sc, ih * sc);
+
+        if (ghost != null) VideoDrawRenderer.DrawOne(g, frame, ghost);
+
+        if (selDraw >= 0 && selDraw < draws.Count && draws[selDraw].VisibleAt(CurrentTime))
+        {
+            var d = draws[selDraw];
+            var b = d.BoundsNorm(d.HotWidthRel);
+            var r = new RectangleF(b.X * frame.Width, b.Y * frame.Height,
+                                   b.Width * frame.Width, b.Height * frame.Height);
+            using var pen = new Pen(Color.FromArgb(200, 255, 255, 255), 1f) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
+            g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
+            using var hb = new SolidBrush(Color.FromArgb(10, 132, 255));
+            foreach (var p in new[] { new PointF(r.X, r.Y), new PointF(r.Right, r.Y),
+                                      new PointF(r.X, r.Bottom), new PointF(r.Right, r.Bottom) })
+                g.FillRectangle(hb, p.X - 3, p.Y - 3, 6, 6);
+        }
+
+        g.Restore(state);
+    }
+
     // ---------- 定格 ----------
 
     void RebuildFreezeList(int select = -1)
@@ -603,10 +972,11 @@ sealed class VideoEditorForm : Form
         var zs = new List<VideoZoomLayer>(zooms);
         var ms = new List<VideoMaskLayer>(masks);
         var fs = new List<VideoFreezeLayer>(freezes);
+        var ds = new List<VideoDrawLayer>(draws);
         Run(async () =>
         {
             await Task.Run(() => VideoExporter.ExportMp4(path, dest, (double)startBox.Value, (double)endBox.Value,
-                                                         Speed, 30, p => Report(p, "正在导出 MP4"), () => cancelling, ls, zs, ms, fs));
+                                                         Speed, 30, p => Report(p, "正在导出 MP4"), () => cancelling, ls, zs, ms, fs, ds));
             if (!cancelling) Done(dest);
         });
     }
@@ -619,10 +989,11 @@ sealed class VideoEditorForm : Form
         var zs = new List<VideoZoomLayer>(zooms);
         var ms = new List<VideoMaskLayer>(masks);
         var fs = new List<VideoFreezeLayer>(freezes);
+        var ds = new List<VideoDrawLayer>(draws);
         Run(async () =>
         {
             await Task.Run(() => VideoExporter.ExportGif(path, dest, (double)startBox.Value, (double)endBox.Value,
-                                                         Speed, 10, p => Report(p, "正在导出 GIF"), () => cancelling, ls, zs, ms, fs));
+                                                         Speed, 10, p => Report(p, "正在导出 GIF"), () => cancelling, ls, zs, ms, fs, ds));
             if (!cancelling) Done(dest);
         });
     }
@@ -657,6 +1028,11 @@ sealed class VideoEditorForm : Form
         startBox.Enabled = endBox.Enabled = speedBox.Enabled = on;
         mp4Btn.Enabled = gifBtn.Enabled = on;
         layerList.Enabled = zoomList.Enabled = maskList.Enabled = freezeList.Enabled = on;
+        drawList.Enabled = on;
+        drawWidth.Enabled = on;
+        drawSwatches.Enabled = on;
+        foreach (var p in shapePicks) p.Enabled = on;
+        preview.Cursor = on ? Cursors.Cross : Cursors.Default;
         closeBtn.Text = on ? "关闭" : "取消";
     }
 
