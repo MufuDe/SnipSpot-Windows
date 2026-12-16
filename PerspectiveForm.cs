@@ -11,6 +11,12 @@ class PerspectiveForm : Form
     readonly Rectangle virtualBounds;
     readonly PointF[] quad = new PointF[4];
     int dragIndex = -1;
+    int dragEdge = -1;          // 正在拖的那条边（整边平移）
+    PointF dragEdgeFrom;
+    PointF[] dragEdgeBase;
+    int hoverIndex = -1;        // 鼠标悬停的角点：给高亮反馈，别让人猜能不能抓
+    int hoverEdge = -1;
+    int selected = -1;          // 键盘微调的目标角点（数字键 1–4 选）
     bool dragWhole;
     PointF dragWholeFrom;
     PointF[] dragWholeBase;
@@ -35,12 +41,7 @@ class PerspectiveForm : Form
         Cursor = Cursors.Cross;
         BackColor = Color.Black;
 
-        // 默认四点：居中内缩 18% / 16%
-        float w = Width, h = Height;
-        quad[0] = new PointF(w * 0.18f, h * 0.16f);
-        quad[1] = new PointF(w * 0.82f, h * 0.16f);
-        quad[2] = new PointF(w * 0.82f, h * 0.84f);
-        quad[3] = new PointF(w * 0.18f, h * 0.84f);
+        DefaultQuad();
 
         previewTimer = new System.Windows.Forms.Timer { Interval = 90 };
         previewTimer.Tick += (s, e) => { if (dirty) { RenderPreview(); dirty = false; } };
@@ -48,7 +49,31 @@ class PerspectiveForm : Form
         Open.Add(this);
     }
 
+    const int GrabCorner = 30;  // 角点抓取半径，比 mac 的 22pt 视觉半径再宽一点，好抓
+    const int GrabEdge = 22;    // 边中点抓取半径
+
     static readonly string[] Labels = { "左上", "右上", "右下", "左下" };
+
+    /// <summary>默认四点：居中内缩 18% / 16%</summary>
+    void DefaultQuad()
+    {
+        float w = Width, h = Height;
+        quad[0] = new PointF(w * 0.18f, h * 0.16f);
+        quad[1] = new PointF(w * 0.82f, h * 0.16f);
+        quad[2] = new PointF(w * 0.82f, h * 0.84f);
+        quad[3] = new PointF(w * 0.18f, h * 0.84f);
+    }
+
+    PointF EdgeMid(int i)
+        => new PointF((quad[i].X + quad[(i + 1) % 4].X) / 2, (quad[i].Y + quad[(i + 1) % 4].Y) / 2);
+
+    /// <summary>拖完立刻同步重画：Invalidate 只是把重绘挂到消息队列，拖动时会明显慢半拍</summary>
+    void RepaintNow()
+    {
+        dirty = true;
+        Invalidate();
+        Update();
+    }
 
     protected override void OnClosed(EventArgs e)
     {
@@ -89,13 +114,29 @@ class PerspectiveForm : Form
         for (int i = 0; i < 4; i++)
         {
             var p = quad[i];
-            using var fill = new SolidBrush(Color.FromArgb(160, 90, 255));
-            g.FillEllipse(fill, p.X - 7, p.Y - 7, 14, 14);
-            using var ring = new Pen(Color.White, 2f);
-            g.DrawEllipse(ring, p.X - 7, p.Y - 7, 14, 14);
+            bool hot = i == selected || (i == hoverIndex && dragIndex < 0);
+            float r = hot ? 9f : 7f;
+            using (var fill = new SolidBrush(Color.FromArgb(hot ? 240 : 160, 90, 255)))
+                g.FillEllipse(fill, p.X - r, p.Y - r, r * 2, r * 2);
+            using (var ring = new Pen(Color.White, hot ? 2.6f : 2f))
+                g.DrawEllipse(ring, p.X - r, p.Y - r, r * 2, r * 2);
+            if (hot)
+                using (var halo = new Pen(Color.FromArgb(90, 90, 255), 1.2f))
+                    g.DrawEllipse(halo, p.X - r - 5, p.Y - r - 5, (r + 5) * 2, (r + 5) * 2);
             using var font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
             using var brush = new SolidBrush(Color.White);
             g.DrawString((i + 1) + " " + Labels[i], font, brush, p.X + 12, p.Y - 9);
+        }
+
+        // 四条边的中点：拖它整条边平移（角点单独拖只是转一个角，整边挪更常用）
+        for (int i = 0; i < 4; i++)
+        {
+            var m = EdgeMid(i);
+            bool hot = i == dragEdge || (i == hoverEdge && dragEdge < 0);
+            using (var f = new SolidBrush(Color.FromArgb(hot ? 235 : 150, 255, 255, 255)))
+                g.FillRectangle(f, m.X - 4, m.Y - 4, 8, 8);
+            using (var p2 = new Pen(Color.FromArgb(hot ? 255 : 190, 90, 255), hot ? 2f : 1.3f))
+                g.DrawRectangle(p2, m.X - 4, m.Y - 4, 8, 8);
         }
 
         DrawBar(g);
@@ -103,7 +144,7 @@ class PerspectiveForm : Form
 
     Rectangle BarRect()
     {
-        int w = 460, h = 52;
+        int w = 548, h = 52;
         return new Rectangle((Width - w) / 2, Height - h - 36, w, h);
     }
 
@@ -115,12 +156,12 @@ class PerspectiveForm : Form
         using var font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
         using var brush = new SolidBrush(Color.FromArgb(235, 235, 235));
         var size = SourceSize();
-        var text = "拖四个角对准四边（可拖四边形内部整体移动） · 输出 " + size.Width + " × " + size.Height + " · Enter 校正 · Esc 退出";
+        var text = "拖角点对准四边 · 拖边中点整边平移 · 拖内部整体移动 · 输出 " + size.Width + " × " + size.Height;
         g.DrawString(text, font, brush, r.X + 14, r.Y + 10);
 
         using var font2 = new Font("Microsoft YaHei UI", 11f, GraphicsUnit.Pixel);
         using var hint = new SolidBrush(Color.FromArgb(150, 255, 255, 255));
-        g.DrawString("R 重选四点 · 方向键微调（Shift 10px）", font2, hint, r.X + 14, r.Y + 30);
+        g.DrawString("1–4 选角点 · 方向键微调 1px／Shift 10px · 双击复位 · R 重选 · Enter 校正 · Esc 退出", font2, hint, r.X + 14, r.Y + 30);
     }
 
     static double DistToRect(PointF p, Rectangle r)
@@ -223,19 +264,52 @@ class PerspectiveForm : Form
         Invalidate();
     }
 
+    int HitCorner(PointF p)
+    {
+        for (int i = 0; i < 4; i++)
+            if (Dist(quad[i], p) <= GrabCorner) return i;
+        return -1;
+    }
+
+    int HitEdge(PointF p)
+    {
+        for (int i = 0; i < 4; i++)
+            if (Dist(EdgeMid(i), p) <= GrabEdge) return i;
+        return -1;
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         var p = e.Location;
-        for (int i = 0; i < 4; i++)
+        int ci = HitCorner(p);
+        if (ci >= 0)
         {
-            if (Dist(quad[i], p) <= 26) { dragIndex = i; return; }
+            dragIndex = ci;
+            selected = ci;
+            hoverIndex = ci;
+            Cursor = Cursors.Hand;
+            Invalidate();
+            return;
+        }
+        int ei = HitEdge(p);
+        if (ei >= 0)
+        {
+            dragEdge = ei;
+            dragEdgeFrom = p;
+            dragEdgeBase = (PointF[])quad.Clone();
+            selected = ei;                       // 键盘微调顺手落在这一条边的起点角上
+            hoverEdge = ei;
+            Cursor = Cursors.SizeAll;
+            Invalidate();
+            return;
         }
         if (PointInQuad(p))
         {
             dragWhole = true;
             dragWholeFrom = p;
             dragWholeBase = (PointF[])quad.Clone();
+            Cursor = Cursors.SizeAll;
         }
     }
 
@@ -258,8 +332,17 @@ class PerspectiveForm : Form
         if (dragIndex >= 0)
         {
             quad[dragIndex] = p;
-            dirty = true;
-            Invalidate();
+            RepaintNow();
+            return;
+        }
+        if (dragEdge >= 0)
+        {
+            // 整边平移：这条边的两个端点一起走
+            float dx = p.X - dragEdgeFrom.X, dy = p.Y - dragEdgeFrom.Y;
+            int a = dragEdge, b = (dragEdge + 1) % 4;
+            quad[a] = new PointF(dragEdgeBase[a].X + dx, dragEdgeBase[a].Y + dy);
+            quad[b] = new PointF(dragEdgeBase[b].X + dx, dragEdgeBase[b].Y + dy);
+            RepaintNow();
             return;
         }
         if (dragWhole)
@@ -267,36 +350,80 @@ class PerspectiveForm : Form
             float dx = p.X - dragWholeFrom.X, dy = p.Y - dragWholeFrom.Y;
             for (int i = 0; i < 4; i++)
                 quad[i] = new PointF(dragWholeBase[i].X + dx, dragWholeBase[i].Y + dy);
-            dirty = true;
-            Invalidate();
+            RepaintNow();
             return;
         }
-        for (int i = 0; i < 4; i++)
-            if (Dist(quad[i], p) <= 26) { Cursor = Cursors.Hand; return; }
-        Cursor = PointInQuad(p) ? Cursors.SizeAll : Cursors.Cross;
+
+        // 悬停反馈：靠近角点/边中点就变手型 + 高亮，不用试才知道能不能抓
+        int hc = HitCorner(p);
+        int he = hc >= 0 ? -1 : HitEdge(p);
+        if (hc != hoverIndex || he != hoverEdge)
+        {
+            hoverIndex = hc;
+            hoverEdge = he;
+            Invalidate();
+        }
+        Cursor = hc >= 0 ? Cursors.Hand : he >= 0 ? Cursors.SizeAll : PointInQuad(p) ? Cursors.SizeAll : Cursors.Cross;
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (dragIndex >= 0) hoverIndex = dragIndex;
+        if (dragEdge >= 0) hoverEdge = dragEdge;
         dragIndex = -1;
+        dragEdge = -1;
         dragWhole = false;
+        Invalidate();
+    }
+
+    protected override void OnDoubleClick(EventArgs e)
+    {
+        base.OnDoubleClick(e);
+        // 双击角点/边中点：回到初始四点，省得一个个拖回来
+        var p = PointToClient(Cursor.Position);
+        if (HitCorner(p) >= 0 || HitEdge(p) >= 0)
+        {
+            DefaultQuad();
+            selected = -1;
+            hoverIndex = -1;
+            hoverEdge = -1;
+            RepaintNow();
+        }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.KeyCode == Keys.Escape) { Close(); return; }
+        if (e.KeyCode == Keys.D1 || e.KeyCode == Keys.NumPad1) { selected = 0; Invalidate(); return; }
+        if (e.KeyCode == Keys.D2 || e.KeyCode == Keys.NumPad2) { selected = 1; Invalidate(); return; }
+        if (e.KeyCode == Keys.D3 || e.KeyCode == Keys.NumPad3) { selected = 2; Invalidate(); return; }
+        if (e.KeyCode == Keys.D4 || e.KeyCode == Keys.NumPad4) { selected = 3; Invalidate(); return; }
+        if (e.KeyCode == Keys.Escape)
+        {
+            // 正在拖就先把这一笔收回去，再按一次才退出
+            if (dragIndex >= 0 || dragEdge >= 0 || dragWhole)
+            {
+                if (dragWhole) { for (int i = 0; i < 4; i++) quad[i] = dragWholeBase[i]; }
+                else if (dragEdge >= 0)
+                {
+                    int a = dragEdge, b = (dragEdge + 1) % 4;
+                    quad[a] = dragEdgeBase[a];
+                    quad[b] = dragEdgeBase[b];
+                }
+                dragIndex = -1; dragEdge = -1; dragWhole = false;
+                RepaintNow();
+                return;
+            }
+            Close();
+            return;
+        }
         if (e.KeyCode == Keys.Enter) { Commit(); return; }
         if (e.KeyCode == Keys.R)
         {
-            float w = Width, h = Height;
-            quad[0] = new PointF(w * 0.18f, h * 0.16f);
-            quad[1] = new PointF(w * 0.82f, h * 0.16f);
-            quad[2] = new PointF(w * 0.82f, h * 0.84f);
-            quad[3] = new PointF(w * 0.18f, h * 0.84f);
-            dirty = true;
-            Invalidate();
+            DefaultQuad();
+            selected = -1;
+            RepaintNow();
             return;
         }
         int step = e.Shift ? 10 : 1;
@@ -307,9 +434,16 @@ class PerspectiveForm : Form
         else if (e.KeyCode == Keys.Down) dy = step;
         if (dx != 0 || dy != 0)
         {
-            for (int i = 0; i < 4; i++) quad[i] = new PointF(quad[i].X + dx, quad[i].Y + dy);
-            dirty = true;
-            Invalidate();
+            if (selected >= 0)
+            {
+                // 选了角点就只动它，没选就整体挪
+                quad[selected] = new PointF(quad[selected].X + dx, quad[selected].Y + dy);
+            }
+            else
+            {
+                for (int i = 0; i < 4; i++) quad[i] = new PointF(quad[i].X + dx, quad[i].Y + dy);
+            }
+            RepaintNow();
         }
     }
 
