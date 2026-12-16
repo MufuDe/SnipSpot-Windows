@@ -12,7 +12,7 @@ class SettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(470, 620);
+        ClientSize = new Size(470, 668);
         Font = new Font("Microsoft YaHei UI", 9f);
         BackColor = Color.FromArgb(250, 250, 250);
 
@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.12.1 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.12.2 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -107,10 +107,43 @@ class SettingsForm : Form
         };
         Controls.Add(delay);
 
+        Controls.Add(new Label
+        {
+            Text = "截屏工具栏大小：",
+            Location = new Point(20, 214),
+            AutoSize = true
+        });
+        var scale = new ComboBox
+        {
+            Location = new Point(150, 210),
+            Width = 120,
+            DropDownStyle = ComboBoxStyle.DropDownList
+        };
+        var scaleValues = new[] { 0.85f, 1.0f, 1.15f, 1.3f };
+        scale.Items.AddRange(new object[] { "小", "标准", "大", "特大" });
+        int si = 1;
+        float bs = 9f;
+        for (int i = 0; i < scaleValues.Length; i++)
+            if (Math.Abs(scaleValues[i] - Config.ToolbarScale) < bs) { si = i; bs = Math.Abs(scaleValues[i] - Config.ToolbarScale); }
+        scale.SelectedIndex = si;
+        scale.SelectedIndexChanged += (s2, e2) =>
+        {
+            Config.ToolbarScale = scaleValues[Math.Max(0, scale.SelectedIndex)];
+            Config.Save();
+        };
+        Controls.Add(scale);
+        Controls.Add(new Label
+        {
+            Text = "（高分屏上工具栏偏小时调大一级）",
+            Location = new Point(276, 214),
+            AutoSize = true,
+            ForeColor = Color.DimGray
+        });
+
         var btnClear = new Button
         {
             Text = "清空截屏历史",
-            Location = new Point(20, 214),
+            Location = new Point(20, 246),
             Size = new Size(130, 28)
         };
         btnClear.Click += (s2, e2) =>
@@ -135,7 +168,7 @@ class SettingsForm : Form
         var hotkeyBox = new GroupBox
         {
             Text = "全局快捷键",
-            Location = new Point(20, 254),
+            Location = new Point(20, 286),
             Size = new Size(430, 150)
         };
         hotkeyBox.Controls.Add(new Label
@@ -150,7 +183,7 @@ class SettingsForm : Form
         var cbNoHotkey = new CheckBox
         {
             Text = "禁用全部全局快捷键（别的软件冲突时临时用）",
-            Location = new Point(28, 410),
+            Location = new Point(28, 446),
             AutoSize = true,
             Checked = Config.DisableHotkeys
         };
@@ -166,7 +199,7 @@ class SettingsForm : Form
         var recBox = new GroupBox
         {
             Text = "录制",
-            Location = new Point(20, 436),
+            Location = new Point(20, 472),
             Size = new Size(430, 108)
         };
         var cbMic = new CheckBox
@@ -203,7 +236,7 @@ class SettingsForm : Form
         var btnFolder = new Button
         {
             Text = "打开历史文件夹",
-            Location = new Point(20, 556),
+            Location = new Point(20, 598),
             Size = new Size(140, 30)
         };
         btnFolder.Click += (s, e) =>
@@ -216,7 +249,7 @@ class SettingsForm : Form
         var btnMenu = new Button
         {
             Text = "菜单显示…",
-            Location = new Point(172, 556),
+            Location = new Point(172, 598),
             Size = new Size(110, 30)
         };
         btnMenu.Click += (s, e) => { using var f = new MenuSettingsForm(); f.ShowDialog(this); };
@@ -225,7 +258,7 @@ class SettingsForm : Form
         var btnClose = new Button
         {
             Text = "关闭",
-            Location = new Point(370, 556),
+            Location = new Point(370, 598),
             Size = new Size(80, 30),
             DialogResult = DialogResult.OK
         };

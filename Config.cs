@@ -36,6 +36,8 @@ static class Config
     public static bool RecordSystem { get; set; } = false;
     /// <summary>录制前是否来 3 秒倒计时</summary>
     public static bool RecordCountdown { get; set; } = true;
+    /// <summary>截屏工具栏的缩放（1.0 = 原始大小，0.75–1.5）</summary>
+    public static float ToolbarScale { get; set; } = 1f;
     /// <summary>截屏前等待秒数（0 = 立即）</summary>
     public static int CaptureDelay { get; set; } = 0;
     /// <summary>上次框选的区域（屏幕绝对坐标），用于「捕获上次区域」</summary>
@@ -98,6 +100,10 @@ static class Config
                             Recents.Add(new RecentItem { Path = p[0], X = x, Y = y, Zoom = z });
                         break;
                     }
+                    case "toolbarScale":
+                        if (int.TryParse(kv[1].Trim(), out var sc) && sc >= 60 && sc <= 200)
+                            ToolbarScale = sc / 100f;
+                        break;
                     case "historyMax":
                         if (int.TryParse(kv[1].Trim(), out var n) && n > 0) HistoryMax = n;
                         break;
@@ -121,6 +127,7 @@ static class Config
                 "disableHotkeys=" + (DisableHotkeys ? "1" : "0"),
                 "menuHidden=" + string.Join(",", MenuHidden),
                 "historyMax=" + HistoryMax,
+                "toolbarScale=" + (int)Math.Round(ToolbarScale * 100),
                 "captureDelay=" + CaptureDelay,
                 "recordMic=" + (RecordMic ? "1" : "0"),
                 "recordSystem=" + (RecordSystem ? "1" : "0"),
