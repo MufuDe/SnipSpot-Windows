@@ -107,6 +107,17 @@ class RecordFailForm : Form
             }
             catch (Exception) { }
         });
+        bx = AddButton("跑一次自检", bx, Color.FromArgb(62, 64, 70), () =>
+        {
+            // 自检会真起一次编码器和系统声音，跑完那个窗里有「复制诊断包」，
+            // 打包出来的内容比这个框更全（连编码器/OCR/声音设备都一起验过）
+            try
+            {
+                Diagnostic.Run();
+                tips.Text = "自检窗已打开，跑完点它底部的「复制诊断包」";
+            }
+            catch (Exception) { }
+        });
         bx = AddButton("打开保存目录", bx, Color.FromArgb(62, 64, 70), () =>
         {
             try
@@ -116,7 +127,7 @@ class RecordFailForm : Form
             }
             catch (Exception) { }
         });
-        AddButton("关闭", 560, Color.FromArgb(62, 64, 70), Close);
+        AddButton("关闭", Math.Max(bx, 560), Color.FromArgb(62, 64, 70), Close);
 
         AcceptButton = null;
         KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
