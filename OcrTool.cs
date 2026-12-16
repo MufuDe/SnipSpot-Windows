@@ -107,21 +107,14 @@ static class OcrTool
     /// <summary>用系统自带的 Windows.Media.Ocr 识别，按行返回</summary>
     public static async Task<string> RecognizeAsync(Bitmap bmp)
     {
-        // OCR 引擎对超大图不友好，超过 4000 px 先等比缩小
-        var src = bmp;
-        Bitmap scaled = null;
-        if (bmp.Width > 4000 || bmp.Height > 4000)
-        {
-            double k = 4000.0 / Math.Max(bmp.Width, bmp.Height);
-            scaled = new Bitmap(Math.Max(1, (int)(bmp.Width * k)), Math.Max(1, (int)(bmp.Height * k)));
-            using var sg = Graphics.FromImage(scaled);
-            sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            sg.DrawImage(bmp, new Rectangle(0, 0, scaled.Width, scaled.Height));
-            src = scaled;
-        }
-
+        // 送进引擎前统一「洗」一遍：去 alpha → 按需缩放 → 24bpp 白底。
+        // 这一步很关键：GDI+ 的 32bppArgb 图直接转 PNG 会带 alpha，解码成 SoftwareBitmap 后
+        // 是预乘 alpha 的 Bgra8，OCR 拿到半透明/预乘过的像素会认错字（中文尤其明显）。
+        Bitmap prepared = null;
         try
         {
+            prepared = Prepare(bmp);
+
             using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
 
             // 注意：AsStreamForWrite() 拿到的 Stream 一旦 Dispose，底层的 InMemoryRandomAccessStream
@@ -130,7 +123,7 @@ static class OcrTool
             byte[] png;
             using (var ms = new System.IO.MemoryStream())
             {
-                src.Save(ms, ImageFormat.Png);
+                prepared.Save(ms, ImageFormat.Png);
                 png = ms.ToArray();
             }
 
@@ -149,22 +142,82 @@ static class OcrTool
             if (engine == null) throw new InvalidOperationException("系统里没有可用的 OCR 语言包（设置 → 时间和语言 → 语言 → 添加中文/英文的“光学字符识别”可选功能）");
 
             var sb = new StringBuilder();
-            using (var soft = await decoder.GetSoftwareBitmapAsync())
+            // 明确要 Bgra8 + IgnoreAlpha：OCR 只认这个组合最稳
+            using (var soft = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore))
             {
                 var result = await engine.RecognizeAsync(soft);
                 foreach (var line in result.Lines)
                 {
                     if (sb.Length > 0) sb.Append('\n');
-                    sb.Append(line.Text);
+                    sb.Append(Tidy(line.Text));
                 }
             }
             return sb.ToString();
         }
         finally
         {
-            scaled?.Dispose();
+            prepared?.Dispose();
         }
     }
+
+    /// <summary>
+    /// 把截图整理成「OCR 友好的图」：
+    /// · 拍平到不透明白底（去掉 alpha 通道）；
+    /// · 宽或高超过 4000px 的缩小；
+    /// · 小图按最多 3 倍放大到长边约 1600px —— Windows OCR 对 10~14px 的小字识别很差，放大后准确率明显提升。
+    /// </summary>
+    static Bitmap Prepare(Bitmap bmp)
+    {
+        int w = bmp.Width, h = bmp.Height;
+        double k = 1.0;
+        int longSide = Math.Max(w, h);
+
+        if (longSide > 4000) k = 4000.0 / longSide;                 // 太大：缩
+        else if (longSide < 1600) k = Math.Min(3.0, 1600.0 / Math.Max(1, longSide));   // 太小：放大
+
+        int nw = Math.Max(1, (int)Math.Round(w * k));
+        int nh = Math.Max(1, (int)Math.Round(h * k));
+
+        var dst = new Bitmap(nw, nh, PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(dst))
+        {
+            // 先铺白：源图里若有透明区域，不铺白会变成黑块，OCR 直接认错
+            g.Clear(Color.White);
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+            g.DrawImage(bmp, new Rectangle(0, 0, nw, nh));
+        }
+        return dst;
+    }
+
+    /// <summary>
+    /// Windows OCR 会在中文之间插空格（"普惠 金融"），一行行读下来中文就被切碎了。
+    /// 这里把「挨着中文的空格」去掉；英文单词之间的空格保留。
+    /// </summary>
+    static string Tidy(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        var sb = new StringBuilder(text.Length);
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == ' ')
+            {
+                char prev = i > 0 ? text[i - 1] : ' ';
+                char next = i + 1 < text.Length ? text[i + 1] : ' ';
+                if (IsCjk(prev) || IsCjk(next)) continue;   // 中文旁边的空格直接丢
+            }
+            sb.Append(c);
+        }
+        return sb.ToString().Trim();
+    }
+
+    static bool IsCjk(char c) =>
+        (c >= 0x4E00 && c <= 0x9FFF) ||    // 常用汉字
+        (c >= 0x3400 && c <= 0x4DBF) ||    // 扩展 A
+        (c >= 0x3000 && c <= 0x303F) ||    // 中文标点
+        (c >= 0xFF00 && c <= 0xFFEF);      // 全角字符
 }
 
 /// <summary>识别结果窗</summary>

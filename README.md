@@ -38,6 +38,17 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.11（2026-12-16）
+
+**两条真机反馈：录制报「Entry point was not found.」、OCR 认出一堆错字。**
+
+- **录制失败到底是哪一步**：COM 互操作失败时只抛一句 Win32 原文（`Entry point was not found.` = HRESULT `0x8007007F`），既不说哪一步也不说 HRESULT，根本没法查。现在 `Mp4Writer` 的每个阶段单独包起来：初始化 Media Foundation / 创建 MP4 写入器 / **添加视频流（H.264 编码器）** / 设置输入格式 / BeginWriting，失败时输出「哪一步 + HRESULT + 原文」，并且识别到 `0x8007007F` 时直接给出结论和处理办法（这台机器上没有可用的 H.264 编码器，属精简版 / N 版 Windows，需要装「媒体功能包 Media Feature Pack」）。从错误原文看，这次就是卡在实例化 H.264 编码器 MFT 上——不是我们的截图逻辑、也不是分辨率问题。
+- **顺手修掉一个必错的 P/Invoke**：`AudioCapture` 里 `waveInOpen` 带了 `CharSet = CharSet.Unicode`，.NET 会去找 `waveInOpenW`，而 winmm 这一组 API 根本没有 A/W 两个版本 —— 只要开了「录制时录麦克风」就会抛 `EntryPointNotFoundException`。改成 `ExactSpelling = true`。这条不是这次报错的原因（麦克风失败是被吞掉只弹气泡的），但属于摆在那儿迟早要炸的坑。
+- **OCR 准确率**：三条改动，都指向同一件事——喂给引擎的图不对。
+  1. 以前把 GDI+ 的 `32bppArgb` 图直接存 PNG，解码回来是**预乘 alpha 的 Bgra8**；截图里有半透明/未铺满的像素时，OCR 拿到的是被 alpha 乘过的颜色，中文尤其容易认错。现在统一先拍平到 **24bpp 白底**，再显式 `GetSoftwareBitmapAsync(Bgra8, IgnoreAlpha)`。
+  2. **小图放大**：长边不足 1600px 的按最多 3 倍双三次放大。Windows OCR 对 10~14px 的小字识别很差，放大后提升明显（原来只处理「太大就缩」，从不放大）。
+  3. **去掉中文旁边的空格**：Windows OCR 会在中文词之间插空格（「普惠 金融」），原来原样输出，整句被切碎。现在紧挨中文的空格全部去掉，英文单词间空格保留。
+
 ### 0.13.10（2026-12-16）
 
 **加了个「自检」入口。** 上一版录屏闪退我只交了日志方案，等于把定位工作推后了；这版把能自动查的全做成一次点击：托盘菜单 →「其它」→「自检 / 诊断…」。

@@ -181,7 +181,9 @@ sealed class AudioCapture : IDisposable
         public IntPtr reserved;
     }
 
-    [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+    // 注意：winmm 里这一组 API 没有 A/W 两个版本，导出名就叫 waveInOpen。
+    // 写上 CharSet.Unicode 会让 .NET 去找 waveInOpenW，运行时直接 EntryPointNotFoundException。
+    [DllImport("winmm.dll", ExactSpelling = true)]
     static extern int waveInOpen(out IntPtr phwi, uint uDeviceID, ref WAVEFORMATEX pwfx,
                                  WaveInProc dwCallback, IntPtr dwInstance, uint fdwOpen);
 
