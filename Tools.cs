@@ -34,6 +34,23 @@ class Annotation
     public LineStyle LineStyle = LineStyle.Solid;
     /// <summary>箭头朝向</summary>
     public ArrowHead ArrowHead = ArrowHead.End;
+
+    /// <summary>深拷贝（撤销快照用：列表里的对象是原地改的，不拷会一起变）</summary>
+    public Annotation Clone() => new Annotation
+    {
+        Kind = Kind,
+        Start = Start,
+        End = End,
+        Points = new List<Point>(Points),
+        Text = Text,
+        Color = Color,
+        Width = Width,
+        Number = Number,
+        FontSize = FontSize,
+        FontName = FontName,
+        LineStyle = LineStyle,
+        ArrowHead = ArrowHead
+    };
 }
 
 /// <summary>标注模型与绘制（GDI+），坐标与截图位图一致</summary>

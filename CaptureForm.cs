@@ -312,6 +312,57 @@ class CaptureForm : Form
         g.DrawRectangle(pen, r);
     }
 
+    // ---------- 撤销 / 重做：整张标注列表的快照栈 ----------
+
+    const int UndoLimit = 60;
+    readonly List<List<Annotation>> undoStack = new List<List<Annotation>>();
+    readonly List<List<Annotation>> redoStack = new List<List<Annotation>>();
+
+    bool CanUndo => undoStack.Count > 0;
+    bool CanRedo => redoStack.Count > 0;
+
+    List<Annotation> Snapshot() => anns.ConvertAll(a => a.Clone());
+
+    /// <summary>动手之前先记一张快照。连续调同一项（拖滑杆那种）由调用方自己合并成一次。</summary>
+    void PushUndo()
+    {
+        undoStack.Add(Snapshot());
+        if (undoStack.Count > UndoLimit) undoStack.RemoveAt(0);
+        redoStack.Clear();
+    }
+
+    void Undo()
+    {
+        if (!CanUndo) return;
+        redoStack.Add(Snapshot());
+        var snap = undoStack[undoStack.Count - 1];
+        undoStack.RemoveAt(undoStack.Count - 1);
+        RestoreSnapshot(snap);
+    }
+
+    void Redo()
+    {
+        if (!CanRedo) return;
+        undoStack.Add(Snapshot());
+        if (undoStack.Count > UndoLimit) undoStack.RemoveAt(0);
+        var snap = redoStack[redoStack.Count - 1];
+        redoStack.RemoveAt(redoStack.Count - 1);
+        RestoreSnapshot(snap);
+    }
+
+    void RestoreSnapshot(List<Annotation> snap)
+    {
+        if (textBox != null) CancelText();
+        drafting = null;
+        annotating = false;
+        anns.Clear();
+        foreach (var a in snap) anns.Add(a.Clone());
+        selectedAnn = -1;
+        if (anns.Count > 0) LockFrozen(); else ReleaseFrozen();
+        LayoutParamBar();
+        Invalidate();
+    }
+
     /// <summary>鼠标旁的 8×（实际 11×）放大镜：像素坐标 + 色值，按 C 复制</summary>
     void DrawLoupe(Graphics g)
     {
@@ -540,7 +591,7 @@ class CaptureForm : Form
     {
         toolbarItems.Clear();
         const int h = 44, btn = 32, gap = 4, dot = 18, colorCount = 8;
-        int width = 12 + 8 * (btn + gap) + 8 + colorCount * 20 + 6 + 6 * (btn + gap) + 12;
+        int width = 12 + 8 * (btn + gap) + 8 + colorCount * 20 + 6 + 7 * (btn + gap) + 12;
         int physW = (int)Math.Round(width * UI), physH = (int)Math.Round(h * UI);
         int physY;
         if (sel.Bottom + physH + 12 < Height - 10) physY = sel.Bottom + 12;
@@ -566,7 +617,7 @@ class CaptureForm : Form
             cursor += 20;
         }
         cursor += 6;
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < 7; i++)
         {
             toolbarItems.Add((new Rectangle(cursor, by, btn, btn), 20 + i));
             cursor += btn + gap;
@@ -673,6 +724,9 @@ class CaptureForm : Form
         int idx = ParamTarget();
         if (idx >= 0)
         {
+            int old = tool == Tool.Text ? anns[idx].FontSize : anns[idx].Width;
+            if (old == v) { Invalidate(); return; }
+            PushUndo();
             if (tool == Tool.Text) anns[idx].FontSize = v;
             else anns[idx].Width = v;
             FlashAnn(idx);
@@ -739,8 +793,9 @@ class CaptureForm : Form
     {
         colorIndex = Math.Max(0, Math.Min(Renderer.Palette.Length - 1, i));
         int idx = (selectedAnn >= 0 && selectedAnn < anns.Count) ? selectedAnn : anns.Count - 1;
-        if (idx >= 0)
+        if (idx >= 0 && anns[idx].Color != Renderer.Palette[colorIndex])
         {
+            PushUndo();
             anns[idx].Color = Renderer.Palette[colorIndex];
             FlashAnn(idx);
         }
@@ -761,7 +816,7 @@ class CaptureForm : Form
     {
         lineStyle = v;
         int idx = ParamTarget();
-        if (idx >= 0) { anns[idx].LineStyle = v; FlashAnn(idx); }
+        if (idx >= 0 && anns[idx].LineStyle != v) { PushUndo(); anns[idx].LineStyle = v; FlashAnn(idx); }
         Invalidate();
     }
 
@@ -769,7 +824,7 @@ class CaptureForm : Form
     {
         arrowHead = v;
         int idx = ParamTarget();
-        if (idx >= 0 && anns[idx].Kind == Tool.Arrow) { anns[idx].ArrowHead = v; FlashAnn(idx); }
+        if (idx >= 0 && anns[idx].Kind == Tool.Arrow && anns[idx].ArrowHead != v) { PushUndo(); anns[idx].ArrowHead = v; FlashAnn(idx); }
         Invalidate();
     }
 
@@ -922,6 +977,7 @@ class CaptureForm : Form
         23 => "贴图  Ctrl+T",
         24 => "关闭  Esc",
         25 => "图层  L",
+        26 => "重做  Ctrl+Y",
         _ => ""
     };
 
@@ -1005,7 +1061,8 @@ class CaptureForm : Form
                     using var hl = new SolidBrush(Color.FromArgb(32, 255, 255, 255));
                     g.FillPath(hl, path);
                 }
-                DrawActionIcon(g, rect, action);
+                bool dim = (action == 20 && !CanUndo) || (action == 26 && !CanRedo);
+                DrawActionIcon(g, rect, action, dim);
             }
         }
         DrawTooltip(g);
@@ -1128,7 +1185,7 @@ class CaptureForm : Form
                     SelectForEdit(index);
                     break;
                 case 1:
-                    if (index >= 0 && index < anns.Count) { anns.RemoveAt(index); ReleaseFrozen(); }
+                    if (index >= 0 && index < anns.Count) { PushUndo(); anns.RemoveAt(index); ReleaseFrozen(); }
                     selectedAnn = -1;
                     break;
                 case 2: MoveLayer(index, +1); break;
@@ -1145,6 +1202,7 @@ class CaptureForm : Form
         if (index < 0 || index >= anns.Count) return;
         int to = index + delta;
         if (to < 0 || to >= anns.Count) return;
+        PushUndo();
         var a = anns[index];
         anns.RemoveAt(index);
         anns.Insert(to, a);
@@ -1300,26 +1358,41 @@ class CaptureForm : Form
     }
 
     /// <summary>工具栏右侧的动作图标（撤销 / 复制 / 保存 / 贴图 / 图层 / 关闭），形状同样对齐 mac 的 SF Symbols</summary>
-    void DrawActionIcon(Graphics g, Rectangle box, int action)
+    /// <summary>撤销 / 重做共用的一段「掉头弧 + 箭头」</summary>
+    static void DrawUturnArc(Graphics g, Pen pen, RectangleF r)
+    {
+        float s = r.Width, x = r.X, y = r.Y;
+        var rect = new RectangleF(x + 1.5f, y + s * 0.16f, s - 3f, s * 0.68f);
+        g.DrawArc(pen, rect, 200, 250);
+        // 弧的起点（200°）上按切线方向画箭头
+        double th = 200 * Math.PI / 180.0;
+        float rx = rect.Width / 2f, ry = rect.Height / 2f;
+        var p0 = new PointF(rect.X + rx + (float)(rx * Math.Cos(th)), rect.Y + ry + (float)(ry * Math.Sin(th)));
+        var p1 = new PointF(rect.X + rx + (float)(rx * Math.Cos(th + 0.25)), rect.Y + ry + (float)(ry * Math.Sin(th + 0.25)));
+        HeadAt(g, pen, p0, p1, s * 0.30f);
+    }
+
+    void DrawActionIcon(Graphics g, Rectangle box, int action, bool dim = false)
     {
         var r = Rectangle.Inflate(box, -7, -7);
         float s = r.Width;
         float x = r.X, y = r.Y, cx = r.X + s / 2f;
-        var color = Color.FromArgb(232, 232, 235);
+        var color = dim ? Color.FromArgb(118, 118, 124) : Color.FromArgb(232, 232, 235);
         using var pen = IconPen(color);
         using var fill = new SolidBrush(color);
         switch (action)
         {
             case 20: // 撤销 arrow.uturn.backward：一段圆弧 + 左下的箭头
+                DrawUturnArc(g, pen, r);
+                break;
+
+            case 26: // 重做 arrow.uturn.forward：同一条弧镜像
                 {
-                    var rect = new RectangleF(x + 1.5f, y + s * 0.16f, s - 3f, s * 0.68f);
-                    g.DrawArc(pen, rect, 200, 250);
-                    // 弧的起点（200°）上按切线方向画箭头
-                    double th = 200 * Math.PI / 180.0;
-                    float rx = rect.Width / 2f, ry = rect.Height / 2f;
-                    var p0 = new PointF(rect.X + rx + (float)(rx * Math.Cos(th)), rect.Y + ry + (float)(ry * Math.Sin(th)));
-                    var p1 = new PointF(rect.X + rx + (float)(rx * Math.Cos(th + 0.25)), rect.Y + ry + (float)(ry * Math.Sin(th + 0.25)));
-                    HeadAt(g, pen, p0, p1, s * 0.30f);
+                    var st = g.Save();
+                    g.TranslateTransform(cx * 2f, 0);
+                    g.ScaleTransform(-1, 1);
+                    DrawUturnArc(g, pen, r);
+                    g.Restore(st);
                 }
                 break;
 
@@ -1525,6 +1598,7 @@ class CaptureForm : Form
         {
             selectedAnn = hitAnn;
             SelectForEdit(hitAnn);
+            PushUndo();          // 拖动会原地改坐标，先记一张
             movingAnn = true;
             annFrom = p;
             Cursor = Cursors.SizeAll;
@@ -1857,7 +1931,7 @@ class CaptureForm : Form
             annotating = false;
             bool tiny = d.Kind != Tool.Pen &&
                         Math.Abs(d.End.X - d.Start.X) < 4 && Math.Abs(d.End.Y - d.Start.Y) < 4;
-            if (!tiny) { anns.Add(d); LockFrozen(); }
+            if (!tiny) { PushUndo(); anns.Add(d); LockFrozen(); }
             Invalidate();
         }
     }
@@ -2028,14 +2102,7 @@ class CaptureForm : Form
         {
             switch (action)
             {
-                case 20:
-                    if (anns.Count > 0)
-                    {
-                        anns.RemoveAt(anns.Count - 1);
-                        selectedAnn = -1;
-                        Invalidate();
-                    }
-                    break;
+                case 20: Undo(); break;
                 case 21: DoCopy(); break;
                 case 22: DoSave(); break;
                 case 23: DoPin(); break;
@@ -2045,6 +2112,7 @@ class CaptureForm : Form
                     layersHit.Clear();
                     Invalidate();
                     break;
+                case 26: Redo(); break;
             }
         }
     }
@@ -2053,6 +2121,7 @@ class CaptureForm : Form
     {
         int n = 1;
         foreach (var a in anns) if (a.Kind == Tool.Number) n = Math.Max(n, a.Number + 1);
+        PushUndo();
         anns.Add(new Annotation
         {
             Kind = Tool.Number,
@@ -2098,6 +2167,7 @@ class CaptureForm : Form
         textBox = null;
         if (text.Length > 0)
         {
+            PushUndo();
             anns.Add(new Annotation
             {
                 Kind = Tool.Text,
@@ -2193,7 +2263,7 @@ class CaptureForm : Form
         }
         if ((e.KeyCode == Keys.Delete || e.KeyCode == Keys.Back) && selectedAnn >= 0 && !selecting)
         {
-            if (selectedAnn < anns.Count) anns.RemoveAt(selectedAnn);
+            if (selectedAnn < anns.Count) { PushUndo(); anns.RemoveAt(selectedAnn); }
             selectedAnn = -1;
             ReleaseFrozen();
             Invalidate();
@@ -2202,7 +2272,8 @@ class CaptureForm : Form
         if (e.Control && e.KeyCode == Keys.C) { if (!selecting) DoCopy(); return; }
         if (e.Control && e.KeyCode == Keys.S) { if (!selecting) DoSave(); return; }
         if (e.Control && e.KeyCode == Keys.T) { if (!selecting) DoPin(); return; }
-        if (e.Control && e.KeyCode == Keys.Z) { if (anns.Count > 0) { anns.RemoveAt(anns.Count - 1); ReleaseFrozen(); Invalidate(); } return; }
+        if (e.Control && e.KeyCode == Keys.Z) { if (e.Shift) Redo(); else Undo(); return; }
+        if (e.Control && e.KeyCode == Keys.Y) { Redo(); return; }
         if (e.KeyCode == Keys.Enter) { if (!selecting) DoCopy(); return; }
 
         if (!selecting && e.KeyCode == Keys.L && !e.Control && !e.Alt)
