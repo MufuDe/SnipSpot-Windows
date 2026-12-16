@@ -55,6 +55,60 @@ static class Diagnostic
         });
     }
 
+    /// <summary>
+    /// 跑一遍自检并把结果拼成一段可直接粘出去的文本（同步版，给「复制诊断包」用）。
+    /// 里面的内容全部是文字：版本、系统、屏幕、编码器、声音、OCR、崩溃记录、关键设置。
+    /// 不含任何截图、不含最近打开的图片路径 —— 那些是用户的东西，不该跟着发出去。
+    /// </summary>
+    public static string Collect(int timeoutSeconds = 30)
+    {
+        var sb = new StringBuilder();
+        var gate = new ManualResetEventSlim(false);
+        RunAll(line => { lock (sb) sb.AppendLine(line); }, () => gate.Set());
+        gate.Wait(TimeSpan.FromSeconds(timeoutSeconds));
+
+        var full = new StringBuilder();
+        full.AppendLine("===== SnipSpot 诊断包 · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " =====");
+        full.AppendLine();
+        lock (sb) full.Append(sb.ToString());
+        full.AppendLine();
+        full.AppendLine("【设置】（只列与行为相关的项，不含最近文件路径）");
+        full.Append(ConfigSummary());
+        full.AppendLine();
+        full.AppendLine("===== 诊断包结束 =====");
+        return full.ToString();
+    }
+
+    /// <summary>关键设置的纯文本摘要</summary>
+    public static string ConfigSummary()
+    {
+        var sb = new StringBuilder();
+        void L(string k, object v) => sb.AppendLine("  " + k + " = " + v);
+        try
+        {
+            L("贴图阴影 pinShadow", Config.PinShadow ? "开" : "关");
+            L("贴图缩略图 pinMinimap", Config.PinMinimap ? "开" : "关");
+            L("框完直接复制 directCopy", Config.DirectCopy ? "开" : "关");
+            L("气泡提示 hints", Config.Hints ? "开" : "关");
+            L("贴图首次提示已弹 pinTipShown", Config.PinTipShown ? "是" : "否");
+            L("全部快捷键停用 disableHotkeys", Config.DisableHotkeys ? "是" : "否");
+            L("工具栏缩放 toolbarScale", (int)Math.Round(Config.ToolbarScale * 100) + "%");
+            L("截屏延迟 captureDelay", Config.CaptureDelay + " 秒");
+            L("历史保留条数 historyMax", Config.HistoryMax);
+            L("录麦克风 recordMic", Config.RecordMic ? "开" : "关");
+            L("录系统声音 recordSystem", Config.RecordSystem ? "开" : "关");
+            L("录制倒计时 recordCountdown", Config.RecordCountdown ? "开" : "关");
+            L("录制保存目录 recordDir", string.IsNullOrWhiteSpace(Config.RecordDir) ? "（默认）" : Config.RecordDir);
+            L("实际录制目录", Recorder.VideosDir);
+            L("隐藏的菜单项数 menuHidden", Config.MenuHidden.Count);
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine("  （读取设置失败：" + ex.Message + "）");
+        }
+        return sb.ToString();
+    }
+
     // ---------- 1. 环境 ----------
 
     static void Environment_(Action<string> line)
@@ -331,10 +385,19 @@ class DiagnosticForm : Form
         copy.Click += (s, e) => Copy();
         Controls.Add(copy);
 
+        var bundle = new Button
+        {
+            Text = "复制诊断包",
+            Location = new Point(254, 474),
+            Size = new Size(120, 32)
+        };
+        bundle.Click += (s, e) => CopyBundle(bundle);
+        Controls.Add(bundle);
+
         var save = new Button
         {
             Text = "另存为…",
-            Location = new Point(254, 474),
+            Location = new Point(384, 474),
             Size = new Size(110, 32)
         };
         save.Click += (s, e) => SaveAs();
@@ -403,6 +466,61 @@ class DiagnosticForm : Form
             catch (Exception) { Thread.Sleep(30); }
         }
         status.Text = "剪贴板被占用，稍后再试";
+    }
+
+    /// <summary>把自检正文 + 设置拼成一段，一次给全（自检还没跑完也能点，会等它跑完）</summary>
+    void CopyBundle(Button btn)
+    {
+        btn.Enabled = false;
+        status.Text = "正在汇总诊断包…";
+        var existing = boxText;   // 先在界面线程取快照，后台线程不碰控件
+        Task.Run(() =>
+        {
+            string text;
+            try
+            {
+                // 复用当前已有结果，避免重复跑（重复跑会再启一次编码器和声音设备）
+                string body = existing ?? "";
+                if (string.IsNullOrWhiteSpace(body)) body = Diagnostic.Collect();
+                else body = "===== SnipSpot 诊断包 · " +
+                            DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " =====\r\n\r\n" + body +
+                            "\r\n【设置】（只列与行为相关的项，不含最近文件路径）\r\n" +
+                            Diagnostic.ConfigSummary() + "\r\n===== 诊断包结束 =====";
+                text = body;
+            }
+            catch (Exception ex)
+            {
+                text = "（诊断包生成失败：" + ex.Message + "）";
+            }
+
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        Clipboard.SetText(text);
+                        status.Text = "诊断包已复制（" + text.Length + " 字），直接粘给对方";
+                    }
+                    catch (Exception)
+                    {
+                        status.Text = "剪贴板被占用，稍后再试";
+                    }
+                    btn.Enabled = true;
+                }));
+            }
+            catch (Exception) { }
+        });
+    }
+
+    /// <summary>当前文本框内容的快照（跨线程读 TextBox 不安全，读副本）</summary>
+    string boxText
+    {
+        get
+        {
+            try { return box.Text; }
+            catch (Exception) { return ""; }
+        }
     }
 
     void SaveAs()
