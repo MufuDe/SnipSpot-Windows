@@ -15,12 +15,22 @@ static class Recorder
         if (CaptureForm.Open.Count > 0 || IsRecording) return;
         CaptureForm.PresetAbsolute = Rectangle.Empty;
         CaptureForm.OneShotCopy = false;
+        CaptureForm.OneShotSave = false;
         CaptureForm.Toast = null;
         CaptureForm.OnCommit = (bmp, region) =>
         {
             var r = region;
-            if (r.Width < 32 || r.Height < 32) return;
-            Start(r);
+            if (r.Width < 32 || r.Height < 32)
+            {
+                RecordingForm.Recorder_Toast?.Invoke("选区太小（至少 32×32），重新按 Ctrl+Shift+R 拖大一点");
+                return;
+            }
+            try { Start(r); }
+            catch (Exception ex)
+            {
+                MessageBox.Show("录制启动失败：" + ex.Message, "SnipSpot 录制",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         };
         CaptureForm.BeginOnAllScreens();
     }

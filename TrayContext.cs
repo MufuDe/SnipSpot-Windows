@@ -153,10 +153,10 @@ class TrayContext : ApplicationContext
         Add("quicksave", "截屏", Item("自定义截屏（框完直接另存为）", "Shift+F1", (s, e) => StartQuickSave()));
         Add("lastregion", "截屏", Item("捕获上次区域", "Alt+F1", (s, e) => CaptureLastRegion()));
 
-        // 2. 滚动与校正
+        // 2. 截屏增强：OCR 单独拎出来，别藏在「滚动与校正」里找不到
+        Add("ocr", "截屏", Item("识别文字 / 二维码（OCR）…", "Ctrl+Shift+T", (s, e) => StartOcr()));
         Add("scroll", "滚动与校正", Item("滚动截屏…", "Ctrl+Shift+S", (s, e) => StartScroll()));
         Add("quad", "滚动与校正", Item("四点透视校正…", "Ctrl+Shift+P", (s, e) => StartPerspective()));
-        Add("ocr", "滚动与校正", Item("识别文字与二维码…", "Ctrl+Shift+T", (s, e) => StartOcr()));
 
         // 3. 录制
         Add("recordregion", "录制", Item("录制区域…", "Ctrl+Shift+R", (s, e) =>
@@ -274,7 +274,7 @@ class TrayContext : ApplicationContext
             catch (Exception) { }
         }));
         Add("about", "其它", Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.12.0\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.12.1\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         Add("quit", "其它", Item("退出", "", (s, e) => Quit()), true);
     }
