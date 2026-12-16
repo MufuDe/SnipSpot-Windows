@@ -42,6 +42,10 @@ sealed class VideoDrawLayer
     /// <summary>线宽 = 画面高度 × WidthRel</summary>
     public double WidthRel = 0.008;
     public double StartSec = 0, EndSec = 1e9;
+    /// <summary>实线 / 虚线（虚线段长跟截图工具同一个公式）</summary>
+    public bool Dashed;
+    /// <summary>箭头朝向：0 右（终点）1 左（起点）2 双 3 无</summary>
+    public int Head;
 
     public bool VisibleAt(double t) => t >= StartSec && t <= EndSec;
 
@@ -77,7 +81,10 @@ sealed class VideoDrawLayer
     public string Describe(double total)
     {
         var tail = EndSec >= total ? total : EndSec;
-        return Shape.Title() + "   " + StartSec.ToString("0.0") + "s–" + tail.ToString("0.0") + "s";
+        string extra = (Dashed ? " 虚线" : "");
+        if (Shape == VShape.Arrow)
+            extra += " " + (Head == 1 ? "左" : Head == 2 ? "双" : Head == 3 ? "无" : "右");
+        return Shape.Title() + extra + "   " + StartSec.ToString("0.0") + "s–" + tail.ToString("0.0") + "s";
     }
 }
 
@@ -120,6 +127,19 @@ static class VideoDrawRenderer
         }
     }
 
+    /// <summary>虚线：段 max(4, 3w)、空 max(3, 2w)，换成「线宽倍数」交给 DashPattern</summary>
+    static void ApplyDash(Pen pen, float w, VideoDrawLayer l)
+    {
+        if (!l.Dashed) return;
+        pen.DashStyle = DashStyle.Custom;
+        pen.DashCap = DashCap.Flat;
+        pen.DashPattern = new[]
+        {
+            Math.Max(4f / w, 3f),
+            Math.Max(3f / w, 2f)
+        };
+    }
+
     static float Px(SizeF frame, VideoDrawLayer l) =>
         (float)Math.Max(1.5, frame.Height * l.HotWidthRel);
 
@@ -138,7 +158,12 @@ static class VideoDrawRenderer
 
         float head = Math.Max(11f, w * 4.4f);
         head = Math.Min(head, len * 0.9f);
-        float shaft = Math.Max(0f, len - head * 0.85f);
+        bool atEnd = l.Head == 0 || l.Head == 2;
+        bool atStart = l.Head == 1 || l.Head == 2;
+        float trim = head * 0.85f;
+
+        var from = atStart ? new PointF(a.X + ux * trim, a.Y + uy * trim) : a;
+        var to = atEnd ? new PointF(b.X - ux * trim, b.Y - uy * trim) : b;
 
         using var pen = new Pen(l.Color, w)
         {
@@ -146,15 +171,24 @@ static class VideoDrawRenderer
             EndCap = LineCap.Round,
             LineJoin = LineJoin.Round
         };
-        g.DrawLine(pen, a, new PointF(a.X + ux * shaft, a.Y + uy * shaft));
+        ApplyDash(pen, w, l);
+        if (Math.Abs(to.X - from.X) + Math.Abs(to.Y - from.Y) > 0.5f) g.DrawLine(pen, from, to);
 
-        // 三角头：以尖端为顶点，往两侧展开
-        float half = head * 0.42f;
-        var p1 = new PointF(b.X, b.Y);
-        var p2 = new PointF(b.X - ux * head - uy * half, b.Y - uy * head + ux * half);
-        var p3 = new PointF(b.X - ux * head + uy * half, b.Y - uy * head - ux * half);
         using var brush = new SolidBrush(l.Color);
-        g.FillPolygon(brush, new[] { p1, p2, p3 });
+        if (atEnd) g.FillPolygon(brush, HeadTri(b, ux, uy, head));
+        if (atStart) g.FillPolygon(brush, HeadTri(a, -ux, -uy, head));
+    }
+
+    /// <summary>三角头：tip 是尖端，dir 是尖端朝向（单位向量）</summary>
+    static PointF[] HeadTri(PointF tip, float ux, float uy, float head)
+    {
+        float half = head * 0.42f;
+        return new[]
+        {
+            tip,
+            new PointF(tip.X - ux * head - uy * half, tip.Y - uy * head + ux * half),
+            new PointF(tip.X - ux * head + uy * half, tip.Y - uy * head - ux * half)
+        };
     }
 
     static void DrawBox(Graphics g, SizeF frame, VideoDrawLayer l, bool ellipse)
@@ -166,6 +200,7 @@ static class VideoDrawRenderer
                                Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y));
         if (r.Width < 2 || r.Height < 2) return;
         using var pen = new Pen(l.Color, w) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
+        ApplyDash(pen, w, l);
         if (ellipse) g.DrawEllipse(pen, r);
         else g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
     }
@@ -179,6 +214,7 @@ static class VideoDrawRenderer
             EndCap = LineCap.Round,
             LineJoin = LineJoin.Round
         };
+        ApplyDash(pen, w, l);
         g.DrawLine(pen, Pt(frame, l.X1, l.Y1), Pt(frame, l.X2, l.Y2));
     }
 

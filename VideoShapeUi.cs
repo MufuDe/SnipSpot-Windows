@@ -178,3 +178,146 @@ sealed class ShapePick : Control
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
     }
 }
+
+/// <summary>
+/// 深色分段条（形状 / 线型 / 箭头朝向）：外观和截图编辑的 DrawSeg、ParamBar 是同一套——
+/// 深灰底 + 28% 白描边 + 选中蓝底白字，避免同一个软件里出现几种长相。
+/// </summary>
+sealed class SegRow : Control
+{
+    static readonly Color BarBg = Color.FromArgb(44, 46, 52);
+    static readonly Color BarBorder = Color.FromArgb(62, 64, 72);
+    static readonly Color Divider = Color.FromArgb(70, 72, 80);
+    static readonly Color Accent = Color.FromArgb(10, 132, 255);
+    static readonly Color Idle = Color.FromArgb(232, 232, 236);
+    static readonly Color HoverBg = Color.FromArgb(62, 64, 72);
+
+    public string[] Items = Array.Empty<string>();
+    /// <summary>左边的小标题，留空就不占位置</summary>
+    public string Caption = "";
+
+    int _selected;
+    int _hover = -1;
+
+    public event Action<int>? SelectionChanged;
+
+    public SegRow()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
+                 | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Height = 26;
+        Cursor = Cursors.Hand;
+        BackColor = BarBg;
+    }
+
+    public int SelectedIndex
+    {
+        get => _selected;
+        set
+        {
+            int v = Math.Max(0, Math.Min(Math.Max(0, Items.Length - 1), value));
+            if (v == _selected) return;
+            _selected = v;
+            Invalidate();
+        }
+    }
+
+    int CaptionWidth => string.IsNullOrEmpty(Caption) ? 0 : TextRenderer.MeasureText(Caption, Font).Width + 14;
+
+    RectangleF Field => new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+
+    float SegW => Math.Max(1f, (Width - CaptionWidth - 3f) / Math.Max(1, Items.Length));
+
+    int IndexAt(Point p)
+    {
+        if (Items.Length == 0) return -1;
+        float x = p.X - CaptionWidth - 1.5f;
+        int i = (int)(x / SegW);
+        return Math.Max(0, Math.Min(Items.Length - 1, i));
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        int i = IndexAt(e.Location);
+        if (i < 0) return;
+        if (i != _selected)
+        {
+            _selected = i;
+            Invalidate();
+            SelectionChanged?.Invoke(i);
+        }
+        else
+        {
+            // 点同一个也回调，方便「再点一次取消绘制」这类逻辑自己判断
+            SelectionChanged?.Invoke(i);
+        }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int i = IndexAt(e.Location);
+        if (i != _hover) { _hover = i; Invalidate(); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hover != -1) { _hover = -1; Invalidate(); }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = Round(Field, 8f))
+        using (var bg = new SolidBrush(BarBg))
+            g.FillPath(bg, path);
+        using (var path = Round(Field, 8f))
+        using (var pen = new Pen(BarBorder, 1f))
+            g.DrawPath(pen, path);
+
+        int cy = Height / 2;
+        if (!string.IsNullOrEmpty(Caption))
+        {
+            TextRenderer.DrawText(g, Caption, Font, new Point(10, cy - Font.Height / 2),
+                Color.FromArgb(168, 172, 182));
+        }
+
+        for (int i = 0; i < Items.Length; i++)
+        {
+            var seg = new RectangleF(CaptionWidth + 1.5f + i * SegW, 3f, SegW - 1f, Height - 6f);
+            bool on = i == _selected;
+            if (on || i == _hover)
+            {
+                using var path = Round(new RectangleF(seg.X, seg.Y, seg.Width, seg.Height), 6f);
+                using var fill = new SolidBrush(on ? Accent : HoverBg);
+                g.FillPath(fill, path);
+            }
+            if (i > 0 && !on && i - 1 != _selected)
+            {
+                using var pen = new Pen(Divider, 1f);
+                g.DrawLine(pen, seg.X, seg.Y + 3, seg.X, seg.Bottom - 3);
+            }
+            var font = on ? new Font(Font, FontStyle.Bold) : Font;
+            TextRenderer.DrawText(g, Items[i], font,
+                Rectangle.Round(new RectangleF(seg.X, 0, seg.Width, Height)),
+                on ? Color.White : Idle,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            if (on) font.Dispose();
+        }
+    }
+
+    static GraphicsPath Round(RectangleF r, float radius)
+    {
+        var path = new GraphicsPath();
+        float d = radius * 2;
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+}
