@@ -111,8 +111,80 @@ class PinForm : Form
             g.DrawImage(img, rect);
 
             // 不再画任何描边：不显示阴影时就是一张干净的图，没有多余的一圈线
+            if (Config.PinMinimap) DrawMinimap(g);
         }
         Native.UpdateLayered(Handle, surface, Location);
+    }
+
+    // ---------- 缩略图：贴图比屏幕大时，标出「现在看到的是哪一块」 ----------
+
+    Bitmap mini;
+    string miniKey;
+    bool hovering;      // 有鼠标在上面才画缩略图：贴图铺满屏幕时它也会盖住内容，别一直挡着
+
+    Bitmap MiniThumb(int maxW, int maxH)
+    {
+        string key = maxW + "x" + maxH;
+        if (mini != null && miniKey == key) return mini;
+        mini?.Dispose();
+        double k = Math.Min((double)maxW / img.Width, (double)maxH / img.Height);
+        int w = Math.Max(1, (int)Math.Round(img.Width * k));
+        int h = Math.Max(1, (int)Math.Round(img.Height * k));
+        mini = new Bitmap(img, w, h);
+        miniKey = key;
+        return mini;
+    }
+
+    /// <summary>只有大得看不全的贴图才需要缩略图</summary>
+    bool Oversized(out Rectangle screenVisible)
+    {
+        screenVisible = Rectangle.Empty;
+        if (!IsHandleCreated) return false;
+        var imgRect = new Rectangle(ImageTopLeft, ImageSize);
+        var wa = Screen.FromPoint(ImageTopLeft).WorkingArea;
+        screenVisible = Rectangle.Intersect(wa, imgRect);
+        return imgRect.Width > wa.Width || imgRect.Height > wa.Height;
+    }
+
+    void DrawMinimap(Graphics g)
+    {
+        if (!hovering && !dragging) return;
+        if (!Oversized(out var vis) || vis.Width < 2 || vis.Height < 2) return;
+
+        var imgRect = new Rectangle(ImageTopLeft, ImageSize);
+        var client = new Rectangle(imgRect.X - Location.X, imgRect.Y - Location.Y, imgRect.Width, imgRect.Height);
+        // 只贴在"窗内可见的那一块"的右上角，滚出屏幕的部分不管
+        var visInClient = new Rectangle(vis.X - Location.X, vis.Y - Location.Y, vis.Width, vis.Height);
+        visInClient.Intersect(client);
+
+        const int pad = 6, maxW = 110, maxH = 200;
+        var thumb0 = MiniThumb(maxW - pad * 2, maxH - pad * 2);
+        int pw = thumb0.Width + pad * 2, ph = thumb0.Height + pad * 2;
+        int px = Math.Max(4, visInClient.Right - pw - 10);
+        int py = visInClient.Top + 10;
+        if (py + ph > ClientSize.Height - 4) py = Math.Max(4, ClientSize.Height - ph - 4);
+
+        var panel = new Rectangle(px, py, pw, ph);
+        using (var bg = new SolidBrush(Color.FromArgb(200, 18, 18, 20)))
+            g.FillRectangle(bg, panel);
+        using (var edge = new Pen(Color.FromArgb(45, 255, 255, 255), 1f))
+            g.DrawRectangle(edge, panel.X, panel.Y, panel.Width - 1, panel.Height - 1);
+
+        var thumbRect = new Rectangle(panel.X + pad, panel.Y + pad, thumb0.Width, thumb0.Height);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(thumb0, thumbRect);
+
+        // 可见范围在整图里的比例
+        float fx = (vis.X - imgRect.X) / (float)imgRect.Width;
+        float fy = (vis.Y - imgRect.Y) / (float)imgRect.Height;
+        float fw = vis.Width / (float)imgRect.Width;
+        float fh = vis.Height / (float)imgRect.Height;
+        var box = new RectangleF(thumbRect.X + fx * thumbRect.Width, thumbRect.Y + fy * thumbRect.Height,
+                                 Math.Max(3f, fw * thumbRect.Width), Math.Max(3f, fh * thumbRect.Height));
+        using (var fill = new SolidBrush(Color.FromArgb(40, 10, 132, 255)))
+            g.FillRectangle(fill, box);
+        using (var pen = new Pen(Color.FromArgb(235, 10, 132, 255), 1.5f))
+            g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
     }
 
     /// <summary>在图片外侧画一圈渐变阴影（下偏移一点，像被光照着）</summary>
@@ -180,6 +252,20 @@ class PinForm : Form
 
     // ---------- 交互 ----------
 
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        hovering = true;
+        Render();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        hovering = false;
+        Render();
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
@@ -245,6 +331,8 @@ class PinForm : Form
         base.OnKeyDown(e);
         if (e.KeyCode == Keys.Escape) { Close(); return; }
         if (e.KeyCode == Keys.Space) { EditThis(); return; }
+        if (e.Control && e.KeyCode == Keys.C) { Native.SetClipboardImage(img); return; }
+        if (e.Control && e.KeyCode == Keys.S) { SaveAs(); return; }
     }
 
     /// <summary>全局阴影开关变了：没单独指定过的贴图跟着变，位置不动</summary>
@@ -295,8 +383,21 @@ class PinForm : Form
     void ShowMenu(Point at)
     {
         var menu = new ContextMenuStrip();
-        menu.Items.Add("复制", null, (s, e) => Native.SetClipboardImage(img));
-        menu.Items.Add("保存…", null, (s, e) => SaveAs());
+        menu.Items.Add("复制（Ctrl+C）", null, (s, e) => Native.SetClipboardImage(img));
+        menu.Items.Add("保存为 PNG…", null, (s, e) => SaveAs());
+        menu.Items.Add("编辑这张（空格）", null, (s, e) => EditThis());
+        menu.Items.Add(new ToolStripSeparator());
+
+        var zoomItem = new ToolStripMenuItem("缩放 " + Math.Round(zoom * 100) + "%（滚轮缩放）") { Enabled = false };
+        menu.Items.Add(zoomItem);
+        var miniItem = new ToolStripMenuItem("显示缩略图（图比屏幕大时，悬停出现）") { Checked = Config.PinMinimap };
+        miniItem.Click += (s, e) =>
+        {
+            Config.PinMinimap = !Config.PinMinimap;
+            Config.Save();
+            Render();
+        };
+        menu.Items.Add(miniItem);
         menu.Items.Add(new ToolStripSeparator());
 
         var shadow = new ToolStripMenuItem("这张贴图显示阴影") { Checked = Shadow };
@@ -311,7 +412,8 @@ class PinForm : Form
         menu.Items.Add(follow);
 
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("关闭（Esc）", null, (s, e) => Close());
+        menu.Items.Add("关闭这张（Esc / 双击）", null, (s, e) => Close());
+        menu.Items.Add("关闭全部贴图", null, (s, e) => CloseAll());
         menu.Show(this, at);
     }
 
@@ -328,6 +430,8 @@ class PinForm : Form
 
     protected override void OnClosed(EventArgs e)
     {
+        mini?.Dispose();
+        mini = null;
         All.Remove(this);
         base.OnClosed(e);
     }
@@ -342,6 +446,12 @@ class PinForm : Form
             else p.Hide();
         }
         return CurrentGroup;
+    }
+
+    static void CloseAll()
+    {
+        foreach (var p in All.ToList())
+            if (!p.IsDisposed) p.Close();
     }
 
     public static int ToggleAll()
