@@ -4,6 +4,18 @@ namespace SnipSpot;
 
 enum Tool { Rect, Ellipse, Arrow, Pen, Text, Mosaic, Number }
 
+/// <summary>线型：实线 / 虚线</summary>
+enum LineStyle { Solid, Dashed }
+
+/// <summary>箭头朝向：右（终点）/ 左（起点）/ 双向 / 无</summary>
+enum ArrowHead { End, Start, Both, None }
+
+static class ArrowHeadExt
+{
+    public static bool AtEnd(this ArrowHead h) => h == ArrowHead.End || h == ArrowHead.Both;
+    public static bool AtStart(this ArrowHead h) => h == ArrowHead.Start || h == ArrowHead.Both;
+}
+
 class Annotation
 {
     public Tool Kind;
@@ -18,6 +30,10 @@ class Annotation
     public int FontSize;
     /// <summary>文字字体名，空串表示默认字体</summary>
     public string FontName = "";
+    /// <summary>线型：实线 / 虚线（矩形、圆形、箭头、画笔）</summary>
+    public LineStyle LineStyle = LineStyle.Solid;
+    /// <summary>箭头朝向</summary>
+    public ArrowHead ArrowHead = ArrowHead.End;
 }
 
 /// <summary>标注模型与绘制（GDI+），坐标与截图位图一致</summary>
@@ -43,6 +59,8 @@ static class Renderer
         foreach (var a in list)
         {
             using var pen = new Pen(a.Color, a.Width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            if (a.LineStyle == LineStyle.Dashed && a.Kind != Tool.Mosaic && a.Kind != Tool.Text && a.Kind != Tool.Number)
+                ApplyDash(pen, a.Width);
             switch (a.Kind)
             {
                 case Tool.Rect:
@@ -125,6 +143,26 @@ static class Renderer
         catch { return new Font("Microsoft YaHei UI", size, FontStyle.Bold, GraphicsUnit.Pixel); }
     }
 
+    /// <summary>虚线：虚长 = max(4, w*3)，空长 = max(3, w*2)，都按线宽归一化</summary>
+    static void ApplyDash(Pen pen, int width)
+    {
+        float w = Math.Max(1, width);
+        pen.DashStyle = DashStyle.Custom;
+        pen.DashPattern = new[] { Math.Max(4f, w * 3f) / w, Math.Max(3f, w * 2f) / w };
+    }
+
+    /// <summary>一个箭头三角：tip 为尖端，方向 (ux,uy) 指向尖端外侧</summary>
+    static PointF[] HeadPoints(PointF tip, double ux, double uy, double head)
+    {
+        double bx = tip.X - ux * head, by = tip.Y - uy * head;
+        return new[]
+        {
+            tip,
+            new PointF((float)(bx - uy * head * 0.45), (float)(by + ux * head * 0.45)),
+            new PointF((float)(bx + uy * head * 0.45), (float)(by - ux * head * 0.45))
+        };
+    }
+
     static void DrawArrow(Graphics g, Pen pen, Annotation a)
     {
         var p0 = a.Start;
@@ -134,16 +172,23 @@ static class Renderer
         if (len < 3) return;
         double ux = dx / len, uy = dy / len;
         double head = Math.Max(11, a.Width * 4.4);
-        var tip = new PointF(p1.X, p1.Y);
-        var basePt = new PointF((float)(p1.X - ux * head), (float)(p1.Y - uy * head));
-        var left = new PointF((float)(basePt.X - uy * head * 0.45), (float)(basePt.Y + ux * head * 0.45));
-        var right = new PointF((float)(basePt.X + uy * head * 0.45), (float)(basePt.Y - ux * head * 0.45));
 
-        g.DrawLine(pen, p0, new PointF((float)(basePt.X + ux * head * 0.1), (float)(basePt.Y + uy * head * 0.1)));
+        bool atEnd = a.ArrowHead.AtEnd();
+        bool atStart = a.ArrowHead.AtStart();
+
+        // 线缩到箭头根部，别让线头从三角里戳出来
+        double sOff = atStart ? head * 0.85 : 0;
+        double eOff = atEnd ? head * 0.85 : 0;
+        var sPt = new PointF((float)(p0.X + ux * sOff), (float)(p0.Y + uy * sOff));
+        var ePt = new PointF((float)(p1.X - ux * eOff), (float)(p1.Y - uy * eOff));
+        double lineLen = len - sOff - eOff;
+        if (lineLen > 0.5)
+            g.DrawLine(pen, sPt, ePt);
+
         using var brush = new SolidBrush(a.Color);
-        g.FillPolygon(brush, new[] { tip, left, right });
+        if (atEnd) g.FillPolygon(brush, HeadPoints(new PointF(p1.X, p1.Y), ux, uy, head));
+        if (atStart) g.FillPolygon(brush, HeadPoints(new PointF(p0.X, p0.Y), -ux, -uy, head));
     }
-
 
     /// <summary>标注的大致外框（用于选中高亮和命中判断）</summary>
     public static Rectangle Bounds(Annotation a)
@@ -260,7 +305,9 @@ static class Renderer
                 Width = a.Width,
                 Number = a.Number,
                 FontSize = a.FontSize,
-                FontName = a.FontName
+                FontName = a.FontName,
+                LineStyle = a.LineStyle,
+                ArrowHead = a.ArrowHead
             };
             foreach (var p in a.Points) c.Points.Add(new Point(p.X + dx, p.Y + dy));
             list.Add(c);
