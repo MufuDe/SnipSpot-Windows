@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.13.11 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.13.12 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
