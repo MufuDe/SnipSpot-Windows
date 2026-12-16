@@ -83,6 +83,9 @@ class PerspectiveForm : Form
         using (var dashed = new Pen(Color.FromArgb(230, 255, 255, 255), 1f) { DashStyle = DashStyle.Dash })
             g.DrawPolygon(dashed, quad);
 
+        // 预览面板先画：四个角的把手永远盖在它上面，不会被缩略图吃掉
+        DrawPreview(g);
+
         for (int i = 0; i < 4; i++)
         {
             var p = quad[i];
@@ -96,7 +99,6 @@ class PerspectiveForm : Form
         }
 
         DrawBar(g);
-        DrawPreview(g);
     }
 
     Rectangle BarRect()
@@ -121,17 +123,65 @@ class PerspectiveForm : Form
         g.DrawString("R 重选四点 · 方向键微调（Shift 10px）", font2, hint, r.X + 14, r.Y + 30);
     }
 
+    static double DistToRect(PointF p, Rectangle r)
+    {
+        double dx = Math.Max(Math.Max(r.Left - p.X, 0), p.X - r.Right);
+        double dy = Math.Max(Math.Max(r.Top - p.Y, 0), p.Y - r.Bottom);
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// <summary>
+    /// 预览面板放哪个角：默认右上；只要有角被它压住就换到离四个角最远的那个角
+    /// （顺序 右上 → 左上 → 左下 → 右下，平分时优先前面的；和底部操作条打架直接扣分）
+    /// </summary>
+    Rectangle PreviewBox()
+    {
+        const int pw = 340, ph = 240, m = 30;
+        var size = new Size(pw, ph + 26);
+        var cands = new[]
+        {
+            new Rectangle(Width - size.Width - m, m, size.Width, size.Height),
+            new Rectangle(m, m, size.Width, size.Height),
+            new Rectangle(m, Height - size.Height - m, size.Width, size.Height),
+            new Rectangle(Width - size.Width - m, Height - size.Height - m, size.Width, size.Height)
+        };
+        var bar = Rectangle.Inflate(BarRect(), 8, 8);
+        var best = cands[0];
+        double bestScore = double.MinValue;
+        for (int i = 0; i < cands.Length; i++)
+        {
+            var r = cands[i];
+            if (r.Left < -1 || r.Top < -1 || r.Right > Width + 1 || r.Bottom > Height + 1) continue;
+            double score = double.MaxValue;
+            foreach (var q in quad) score = Math.Min(score, DistToRect(q, r));
+            if (r.IntersectsWith(bar)) score -= 400;
+            score -= i * 0.5;
+            if (score > bestScore) { bestScore = score; best = r; }
+        }
+        return best;
+    }
+
     void DrawPreview(Graphics g)
     {
-        int pw = 340, ph = 240;
-        var box = new Rectangle(Width - pw - 30, 30, pw, ph + 26);
-        using (var bg = new SolidBrush(Color.FromArgb(235, 20, 20, 22)))
+        int pw = 340;
+        var box = PreviewBox();
+        // 拖某个角、而那个角还压在面板里：面板变淡，别把角点盖死（角点本身画在面板上面）
+        bool faded = false;
+        var watch = new List<PointF>();
+        if (dragIndex >= 0) watch.Add(quad[dragIndex]);
+        else watch.AddRange(quad);
+        foreach (var q in watch)
+        {
+            var big = Rectangle.Inflate(box, 14, 14);
+            if (big.Contains((int)q.X, (int)q.Y)) faded = true;
+        }
+        using (var bg = new SolidBrush(Color.FromArgb(faded ? 70 : 235, 20, 20, 22)))
             g.FillRectangle(bg, box);
         using var font = new Font("Microsoft YaHei UI", 11f, GraphicsUnit.Pixel);
-        using var brush = new SolidBrush(Color.FromArgb(200, 255, 255, 255));
+        using var brush = new SolidBrush(Color.FromArgb(faded ? 110 : 200, 255, 255, 255));
         g.DrawString("校正预览（实时）", font, brush, box.X + 10, box.Y + 6);
 
-        var area = new Rectangle(box.X + 8, box.Y + 24, pw - 16, ph);
+        var area = new Rectangle(box.X + 8, box.Y + 24, pw - 16, box.Height - 26);
         if (preview != null)
         {
             float s = Math.Min((float)area.Width / preview.Width, (float)area.Height / preview.Height);

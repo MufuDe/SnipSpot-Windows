@@ -14,7 +14,7 @@ class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(470, 668);
         Font = new Font("Microsoft YaHei UI", 9f);
-        BackColor = Color.FromArgb(250, 250, 250);
+        BackColor = DarkUi.WinBg;
 
         var title = new Label
         {
@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.13.1 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.13.2 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -266,5 +266,8 @@ class SettingsForm : Form
         btnClose.Click += (s, e) => Close();
         Controls.Add(btnClose);
         AcceptButton = btnClose;
+
+        DarkUi.Apply(this);
+        title.ForeColor = DarkUi.TextFg;
     }
 }
