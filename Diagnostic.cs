@@ -11,6 +11,32 @@ namespace SnipSpot;
 /// </summary>
 static class Diagnostic
 {
+    /// <summary>一条"你可以这样修"：只跳到系统设置页，绝不替用户改任何东西</summary>
+    public class FixHint
+    {
+        public string Label;      // 按钮上的字
+        public string Uri;        // ms-settings:xxx
+        public string Why;        // 为什么跳这里
+    }
+
+    static readonly object HintLock = new object();
+    static readonly List<FixHint> hints = new List<FixHint>();
+
+    /// <summary>本次自检给出的修复入口（跑完再读）</summary>
+    public static List<FixHint> Hints
+    {
+        get { lock (HintLock) return new List<FixHint>(hints); }
+    }
+
+    static void AddHint(string label, string uri, string why)
+    {
+        lock (HintLock)
+        {
+            if (hints.Any(h => h.Uri == uri)) return;
+            hints.Add(new FixHint { Label = label, Uri = uri, Why = why });
+        }
+    }
+
     public static void Run()
     {
         var form = new DiagnosticForm();
@@ -21,6 +47,7 @@ static class Diagnostic
     /// <summary>在后台线程跑全部检查，每完成一条通过 sink 回报</summary>
     public static void RunAll(Action<string> sink, Action done)
     {
+        lock (HintLock) hints.Clear();
         Task.Run(() =>
         {
             void Line(string s) { try { sink(s); } catch (Exception) { } }
@@ -178,7 +205,11 @@ static class Diagnostic
         catch (Exception ex)
         {
             line("  结果：不可用 —— " + ex.Message);
-            line("  说明：Win10/11 正常自带 H.264 编码器；如果是 N 版系统，需要装「Media Feature Pack」");
+            line("  说明：Win10/11 正常自带 H.264 编码器；N 版 / 精简版系统需要装「Media Feature Pack」");
+            line("  现在不装也能录：录制会自动降级成 MJPEG AVI（文件更大、不进编辑器）");
+            line("  → 装媒体功能包：「设置 → 系统 → 可选功能 → 添加功能」，搜 Media Feature Pack");
+            AddHint("打开「可选功能」", "ms-settings:optionalfeatures",
+                    "缺 H.264 编码器时，这里加「媒体功能包」就能恢复 H.264 MP4 录制");
         }
         finally
         {
@@ -203,6 +234,8 @@ static class Diagnostic
         catch (Exception ex)
         {
             line("  备用编码（MJPEG AVI）：不可用 —— " + ex.Message);
+            line("  两条路都不通：先看上面的 H.264 建议；MJPEG 靠 GDI+，正常系统一定有，"
+                 + "报错说明系统组件被裁得比较狠");
         }
         finally
         {
@@ -224,6 +257,13 @@ static class Diagnostic
         try { n = waveInGetNumDevs(); } catch (Exception) { }
         line("  麦克风设备数：" + (n < 0 ? "查询失败" : n.ToString()) +
              (n == 0 ? "（系统里没有输入设备，或驱动没装）" : ""));
+        if (n == 0)
+        {
+            line("  → 插上麦克风后在「设置 → 系统 → 声音 → 输入」里确认设备被识别；"
+                 + "如果识别了但本软件还看不到，去「隐私和安全性 → 麦克风」看看是否被禁止");
+            AddHint("打开「声音」设置", "ms-settings:sound", "确认输入设备是否被识别");
+            AddHint("打开「麦克风隐私」", "ms-settings:privacy-microphone", "确认是否被系统禁止访问麦克风");
+        }
 
         // 系统声音（WASAPI 环回）：真起一次再立刻关掉
         SystemAudioCapture cap = null;
@@ -231,7 +271,13 @@ static class Diagnostic
         {
             cap = new SystemAudioCapture(() => true);
             if (cap.Start()) line("  系统声音（环回）：可用");
-            else line("  系统声音（环回）：不可用 —— " + cap.Error);
+            else
+            {
+                line("  系统声音（环回）：不可用 —— " + cap.Error);
+                line("  → 环回录音要求有正在使用的输出设备（哪怕是虚拟声卡）；"
+                     + "蓝牙耳机在「免提」模式下常拿不到环回");
+                AddHint("打开「声音」设置", "ms-settings:sound", "确认有可用的输出设备（环回录音需要它）");
+            }
         }
         catch (Exception ex)
         {
@@ -254,6 +300,12 @@ static class Diagnostic
             var names = new List<string>();
             foreach (var l in langs) names.Add(l.LanguageTag);
             line("  可用语言包：" + (names.Count == 0 ? "（一个都没有）" : string.Join(", ", names)));
+            if (names.Count == 0)
+            {
+                line("  → 装语言包：「设置 → 时间和语言 → 语言和区域 → 中文(简体) → ⋯ → 语言选项」，"
+                     + "在「可选语言功能」里勾「光学字符识别」");
+                AddHint("打开「语言和区域」", "ms-settings:regionlanguage", "装中文的「光学字符识别」可选功能");
+            }
         }
         catch (Exception ex)
         {
@@ -267,6 +319,9 @@ static class Diagnostic
                          ?? OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language("en-US"));
             line("  引擎：" + (engine == null ? "创建失败（缺「光学字符识别」可选功能）"
                                              : "OK · " + engine.RecognizerLanguage.LanguageTag));
+            if (engine == null)
+                AddHint("打开「可选功能」", "ms-settings:optionalfeatures",
+                        "搜「光学字符识别」/ OCR 装上，重启 SnipSpot 再试");
         }
         catch (Exception ex)
         {
@@ -333,12 +388,15 @@ class DiagnosticForm : Form
     readonly TextBox box;
     readonly Label status;
     readonly Button rerun;
+    readonly FlowLayoutPanel hintFlow;
+    readonly Label hintTitle;
+    readonly ToolTip tip = new ToolTip();
 
     public DiagnosticForm()
     {
         Text = "SnipSpot 自检";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(680, 520);
+        ClientSize = new Size(680, 608);
         Font = new Font("Microsoft YaHei UI", 9f);
         TopMost = true;
         BackColor = DarkUi.WinBg;
@@ -355,7 +413,7 @@ class DiagnosticForm : Form
         box = new TextBox
         {
             Location = new Point(14, 38),
-            Size = new Size(652, 424),
+            Size = new Size(652, 392),
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Both,
@@ -367,10 +425,30 @@ class DiagnosticForm : Form
         };
         Controls.Add(box);
 
+        hintTitle = new Label
+        {
+            Location = new Point(14, 440),
+            AutoSize = true,
+            Text = "建议动作（只打开系统设置页，不改任何东西）",
+            ForeColor = DarkUi.MutedFg
+        };
+        Controls.Add(hintTitle);
+
+        hintFlow = new FlowLayoutPanel
+        {
+            Location = new Point(14, 462),
+            Size = new Size(652, 34),
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoScroll = false,
+            BackColor = DarkUi.WinBg
+        };
+        Controls.Add(hintFlow);
+
         rerun = new Button
         {
             Text = "重新自检",
-            Location = new Point(14, 474),
+            Location = new Point(14, 562),
             Size = new Size(110, 32)
         };
         rerun.Click += (s, e) => Begin();
@@ -379,7 +457,7 @@ class DiagnosticForm : Form
         var copy = new Button
         {
             Text = "复制全部",
-            Location = new Point(134, 474),
+            Location = new Point(134, 562),
             Size = new Size(110, 32)
         };
         copy.Click += (s, e) => Copy();
@@ -388,7 +466,7 @@ class DiagnosticForm : Form
         var bundle = new Button
         {
             Text = "复制诊断包",
-            Location = new Point(254, 474),
+            Location = new Point(254, 562),
             Size = new Size(120, 32)
         };
         bundle.Click += (s, e) => CopyBundle(bundle);
@@ -397,7 +475,7 @@ class DiagnosticForm : Form
         var save = new Button
         {
             Text = "另存为…",
-            Location = new Point(384, 474),
+            Location = new Point(384, 562),
             Size = new Size(110, 32)
         };
         save.Click += (s, e) => SaveAs();
@@ -406,7 +484,7 @@ class DiagnosticForm : Form
         var close = new Button
         {
             Text = "关闭",
-            Location = new Point(556, 474),
+            Location = new Point(556, 562),
             Size = new Size(110, 32)
         };
         close.Click += (s, e) => Close();
@@ -432,10 +510,61 @@ class DiagnosticForm : Form
                 {
                     status.Text = "自检完成 · 有问题就把上面的内容复制给我";
                     rerun.Enabled = true;
+                    ShowHints();
                 }));
             }
             catch (Exception) { }
         });
+    }
+
+    /// <summary>按自检结论铺一排"去修它"的按钮：只跳系统设置页，不替用户动系统</summary>
+    void ShowHints()
+    {
+        try
+        {
+            hintFlow.SuspendLayout();
+            foreach (Control c in hintFlow.Controls.Cast<Control>().ToList()) c.Dispose();
+            hintFlow.Controls.Clear();
+
+            var hs = Diagnostic.Hints;
+            if (hs.Count == 0)
+            {
+                hintTitle.Text = "没有需要处理的建议动作 —— 这台机器各项都正常";
+                return;
+            }
+            hintTitle.Text = "建议动作（只打开系统设置页，不改任何东西）：";
+            foreach (var h in hs)
+            {
+                var b = new Button
+                {
+                    Text = h.Label,
+                    AutoSize = false,
+                    Size = new Size(Math.Max(112, h.Label.Length * 14 + 24), 30),
+                    Margin = new Padding(0, 0, 8, 0),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.FromArgb(52, 54, 60),
+                    ForeColor = DarkUi.TextFg,
+                    Tag = h.Uri
+                };
+                b.FlatAppearance.BorderSize = 1;
+                b.FlatAppearance.BorderColor = Color.FromArgb(88, 90, 98);
+                tip.SetToolTip(b, h.Why);
+                b.Click += (s2, e2) =>
+                {
+                    var uri = (b.Tag as string) ?? "";
+                    if (uri.Length == 0) return;
+                    try
+                    {
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri) { UseShellExecute = true });
+                        status.Text = "已打开系统设置：" + h.Why;
+                    }
+                    catch (Exception ex) { status.Text = "打不开设置页：" + ex.Message; }
+                };
+                hintFlow.Controls.Add(b);
+            }
+        }
+        catch (Exception) { }
+        finally { hintFlow.ResumeLayout(); }
     }
 
     void Append(string line)
