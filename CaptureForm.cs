@@ -32,7 +32,10 @@ class CaptureForm : Form
     readonly List<Annotation> anns = new List<Annotation>();
     Tool tool = Tool.Rect;
     int colorIndex = 0;
-    const int LineWidth = 3;
+    int lineWidth = 3;               // 矩形 / 椭圆 / 箭头 / 画笔的线宽
+    int mosaicGrain = 14;            // 马赛克颗粒（每个块的边长）
+    int fontSize = 18;               // 文字字号
+    string fontName = "";            // 文字字体，空串 = 默认（微软雅黑）
     Annotation drafting;
     bool annotating;
 
@@ -44,6 +47,10 @@ class CaptureForm : Form
 
     Rectangle toolbarRect;
     readonly List<(Rectangle rect, int action)> toolbarItems = new List<(Rectangle, int)>();
+
+    // 参数条（粗细 / 字号 / 字体）
+    Rectangle paramRect, paramTrack, paramValueRect, paramFontRect;
+    bool draggingParam;
     bool toolbarHidden;
     Bitmap frozen;                 // 冻结底图：第一条标注落下时锁住，之后屏幕新内容不再进来
     int hovered = -1;
@@ -242,6 +249,7 @@ class CaptureForm : Form
         DrawSizeChip(g, sel);
         DrawMovePill(g);
         if (!toolbarHidden) DrawToolbar(g);
+        if (!toolbarHidden) DrawParamBar(g);
         if (!toolbarHidden && layersOpen) DrawLayers(g);
         else DrawHiddenHint(g);
     }
@@ -538,6 +546,193 @@ class CaptureForm : Form
         {
             toolbarItems.Add((new Rectangle(cursor, by, btn, btn), 20 + i));
             cursor += btn + gap;
+        }
+        LayoutParamBar();
+    }
+
+    // ---------- 参数条：粗细 / 颗粒 / 字号 + 字体 ----------
+
+    static readonly (string name, string family)[] FontChoices =
+    {
+        ("默认", ""),
+        ("雅黑", "Microsoft YaHei UI"),
+        ("黑体", "SimHei"),
+        ("宋体", "SimSun"),
+        ("楷体", "KaiTi"),
+        ("等宽", "Consolas")
+    };
+
+    bool ParamVisible => !toolbarHidden && !selecting && tool != Tool.Number && toolbarRect.Width > 0;
+
+    int ParamMin => tool switch { Tool.Mosaic => 4, Tool.Text => 10, _ => 1 };
+    int ParamMax => tool switch { Tool.Mosaic => 48, Tool.Text => 72, _ => 20 };
+    int ParamValue => tool switch
+    {
+        Tool.Mosaic => mosaicGrain,
+        Tool.Text => Math.Max(10, fontSize),
+        _ => lineWidth
+    };
+
+    void LayoutParamBar()
+    {
+        paramRect = Rectangle.Empty;
+        paramTrack = Rectangle.Empty;
+        paramValueRect = Rectangle.Empty;
+        paramFontRect = Rectangle.Empty;
+        if (!ParamVisible) return;
+
+        const int h = 38, pad = 12;
+        bool isText = tool == Tool.Text;
+        int w = pad + 30 + 112 + 34 + (isText ? 108 : 0) + pad;
+        int y = toolbarRect.Bottom + 6;
+        if (y + h > Height - 6) y = Math.Max(6, toolbarRect.Top - h - 6);
+        int x = Math.Max(8, Math.Min(toolbarRect.X + (toolbarRect.Width - w) / 2, Width - w - 8));
+        paramRect = new Rectangle(x, y, w, h);
+
+        int cx = x + pad + 30;
+        paramTrack = new Rectangle(cx, y + h / 2 - 9, 112, 18);
+        cx += 116;
+        paramValueRect = new Rectangle(cx, y + h / 2 - 9, 30, 18);
+        cx += 34;
+        if (isText) paramFontRect = new Rectangle(cx, y + h / 2 - 11, 100, 22);
+    }
+
+    string ParamLabel => tool == Tool.Mosaic ? "颗粒" : "粗细";
+
+    /// <summary>当前这一笔该改哪个标注：优先选中的那一层，其次最后一个同类标注</summary>
+    int ParamTarget()
+    {
+        if (selectedAnn >= 0 && selectedAnn < anns.Count && anns[selectedAnn].Kind == tool) return selectedAnn;
+        for (int i = anns.Count - 1; i >= 0; i--)
+            if (anns[i].Kind == tool) return i;
+        return -1;
+    }
+
+    /// <summary>切到某个工具时，参数回显该工具上一笔的设置</summary>
+    void SyncParamsFromTarget()
+    {
+        int idx = ParamTarget();
+        if (idx < 0) return;
+        var a = anns[idx];
+        switch (tool)
+        {
+            case Tool.Mosaic: mosaicGrain = Math.Max(4, a.Width); break;
+            case Tool.Text: fontSize = Math.Max(10, a.FontSize > 0 ? a.FontSize : (int)(a.Width * 5.5f)); fontName = a.FontName ?? ""; break;
+            default: lineWidth = Math.Max(1, a.Width); break;
+        }
+    }
+
+    /// <summary>改粗细：当前这一笔存在就直接改它，否则只作为下一笔的默认值</summary>
+    void ApplyWidth(int v)
+    {
+        switch (tool)
+        {
+            case Tool.Mosaic: mosaicGrain = v; break;
+            case Tool.Text: fontSize = v; break;
+            default: lineWidth = v; break;
+        }
+        int idx = ParamTarget();
+        if (idx >= 0)
+        {
+            if (tool == Tool.Text) anns[idx].FontSize = v;
+            else anns[idx].Width = v;
+        }
+        Invalidate();
+    }
+
+    void ApplyFont(string family)
+    {
+        fontName = family ?? "";
+        int idx = ParamTarget();
+        if (idx >= 0 && anns[idx].Kind == Tool.Text)
+        {
+            anns[idx].FontName = fontName;
+            anns[idx].FontSize = Math.Max(10, fontSize);
+        }
+        Invalidate();
+    }
+
+    /// <summary>滑杆当前值对应的横向位置</summary>
+    int ParamKnobX()
+    {
+        int min = ParamMin, max = ParamMax;
+        float t = (ParamValue - min) / (float)Math.Max(1, max - min);
+        return paramTrack.X + 6 + (int)Math.Round(t * (paramTrack.Width - 12));
+    }
+
+    void ParamFromX(int px)
+    {
+        int min = ParamMin, max = ParamMax;
+        float t = (px - (paramTrack.X + 6)) / (float)Math.Max(1, paramTrack.Width - 12);
+        t = Math.Max(0, Math.Min(1, t));
+        ApplyWidth((int)Math.Round(min + t * (max - min)));
+    }
+
+    void ShowFontMenu(Point p)
+    {
+        var menu = new ContextMenuStrip();
+        foreach (var (name, family) in FontChoices)
+        {
+            var item = new ToolStripMenuItem(name) { Checked = (fontName ?? "") == family };
+            string fam = family;
+            item.Click += (s, e) => { ApplyFont(fam); LayoutParamBar(); };
+            menu.Items.Add(item);
+        }
+        menu.Show(this, p);
+    }
+
+    void DrawParamBar(Graphics g)
+    {
+        if (paramRect.IsEmpty) return;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        for (int i = 3; i >= 1; i--)
+        {
+            var sr = new RectangleF(paramRect.X - i, paramRect.Y - i + 2, paramRect.Width + i * 2, paramRect.Height + i * 2);
+            using var sp = Round(sr, 10f + i);
+            using var sb = new SolidBrush(Color.FromArgb(9, 0, 0, 0));
+            g.FillPath(sb, sp);
+        }
+        using (var path = Round(new RectangleF(paramRect.X, paramRect.Y, paramRect.Width, paramRect.Height), 10f))
+        using (var bg = new SolidBrush(BarBg))
+            g.FillPath(bg, path);
+        using (var path = Round(new RectangleF(paramRect.X + 0.5f, paramRect.Y + 0.5f, paramRect.Width - 1, paramRect.Height - 1), 10f))
+        using (var pen = new Pen(BarBorder, 1f))
+            g.DrawPath(pen, path);
+
+        using var labelFont = new Font("Microsoft YaHei UI", 11f);
+        using var valueFont = new Font("Consolas", 10.5f);
+        using var dim = new SolidBrush(Color.FromArgb(150, 255, 255, 255));
+        using var bright = new SolidBrush(Color.FromArgb(240, 255, 255, 255));
+
+        string label = tool == Tool.Text ? "字号" : ParamLabel;
+        g.DrawString(label, labelFont, dim, paramRect.X + 12, paramRect.Y + (paramRect.Height - 16) / 2f);
+
+        // 滑杆：底槽 + 已选段 + 圆钮
+        var trackY = paramTrack.Y + paramTrack.Height / 2 - 2;
+        using (var track = new SolidBrush(Color.FromArgb(70, 255, 255, 255)))
+            g.FillRectangle(track, paramTrack.X, trackY, paramTrack.Width, 4);
+        int knobX = ParamKnobX();
+        float t = (ParamValue - ParamMin) / (float)Math.Max(1, ParamMax - ParamMin);
+        using (var fill = new SolidBrush(Accent))
+            g.FillRectangle(fill, paramTrack.X, trackY, (int)(t * paramTrack.Width), 4);
+        using (var knob = new SolidBrush(Color.White))
+            g.FillEllipse(knob, knobX - 6, paramTrack.Y + paramTrack.Height / 2 - 6, 12, 12);
+
+        string val = tool == Tool.Text ? ((int)fontSize).ToString() : ParamValue.ToString();
+        var vs = g.MeasureString(val, valueFont);
+        g.DrawString(val, valueFont, bright, paramValueRect.Right - vs.Width, paramRect.Y + (paramRect.Height - vs.Height) / 2f);
+
+        if (!paramFontRect.IsEmpty)
+        {
+            using (var pth = Round(new RectangleF(paramFontRect.X, paramFontRect.Y, paramFontRect.Width, paramFontRect.Height), 6f))
+            using (var b = new SolidBrush(Color.FromArgb(28, 255, 255, 255)))
+                g.FillPath(b, pth);
+            string shown = "默认";
+            foreach (var (name, family) in FontChoices)
+                if ((fontName ?? "") == family) { shown = name; break; }
+            g.DrawString(shown + "  ▾", labelFont, bright,
+                paramFontRect.X + 8, paramFontRect.Y + (paramFontRect.Height - 16) / 2f);
         }
     }
 
@@ -959,6 +1154,16 @@ class CaptureForm : Form
             return;
         }
 
+        // 参数条：滑杆拖动 / 字体下拉
+        if (!paramRect.IsEmpty && paramRect.Contains(p))
+        {
+            if (!paramFontRect.IsEmpty && paramFontRect.Contains(p)) { ShowFontMenu(p); return; }
+            draggingParam = true;
+            ParamFromX(p.X);
+            Cursor = Cursors.Hand;
+            return;
+        }
+
         if (LayersClick(p)) return;   // 图层面板的点击先吃掉
 
         if (e.Button == MouseButtons.Right && sizeChipRect.Contains(p)) { ShowChipMenu(p); return; }
@@ -1004,6 +1209,11 @@ class CaptureForm : Form
         if (hitAnn >= 0)
         {
             selectedAnn = hitAnn;
+            if (hitAnn < anns.Count && anns[hitAnn].Kind == tool)
+            {
+                SyncParamsFromTarget();
+                LayoutParamBar();
+            }
             movingAnn = true;
             annFrom = p;
             Cursor = Cursors.SizeAll;
@@ -1026,7 +1236,7 @@ class CaptureForm : Form
                 Start = p,
                 End = p,
                 Color = Renderer.Palette[colorIndex],
-                Width = LineWidth
+                Width = tool == Tool.Mosaic ? mosaicGrain : lineWidth
             };
             drafting.Points.Add(p);
             annotating = true;
@@ -1120,6 +1330,12 @@ class CaptureForm : Form
             return;
         }
 
+        if (draggingParam)
+        {
+            ParamFromX(p.X);
+            return;
+        }
+
         int hover = HitToolbar(p);
         if (hover != hovered)
         {
@@ -1127,7 +1343,9 @@ class CaptureForm : Form
             Invalidate();
         }
 
-        if (e.Button == MouseButtons.None &&
+        if (e.Button == MouseButtons.None && !paramRect.IsEmpty && paramRect.Contains(p))
+            Cursor = Cursors.Hand;
+        else if (e.Button == MouseButtons.None &&
             (sizeWidthRect.Contains(p) || sizeHeightRect.Contains(p) || sizeLockRect.Contains(p)))
             Cursor = Cursors.Hand;
         else if (selecting) Cursor = Cursors.Cross;
@@ -1259,6 +1477,7 @@ class CaptureForm : Form
     {
         base.OnMouseUp(e);
         var p = e.Location;
+        draggingParam = false;
 
         if (pendingPick)
         {
@@ -1470,13 +1689,21 @@ class CaptureForm : Form
 
     void ExecuteToolbar(int action)
     {
-        if (action < 7) { tool = (Tool)action; Invalidate(); }
+        if (action < 7)
+        {
+            tool = (Tool)action;
+            SyncParamsFromTarget();
+            LayoutParamBar();
+            Invalidate();
+        }
         else if (action < 16)
         {
             colorIndex = action - 10;
-            // 已经选中某一层时，换色就是给这一层换色
+            // 换色改的是"当前最后一个动作"：选中了某一层就给它换，否则给最后一笔
             if (selectedAnn >= 0 && selectedAnn < anns.Count)
                 anns[selectedAnn].Color = Renderer.Palette[colorIndex];
+            else if (anns.Count > 0)
+                anns[anns.Count - 1].Color = Renderer.Palette[colorIndex];
             Invalidate();
         }
         else
@@ -1527,9 +1754,10 @@ class CaptureForm : Form
         textAnchor = p;
         textBox = new TextBox
         {
-            Location = new Point(p.X, Math.Max(0, p.Y - 14)),
-            Width = 260,
-            Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold),
+            Location = new Point(p.X, Math.Max(0, p.Y - fontSize / 2 - 4)),
+            Width = Math.Max(260, fontSize * 8),
+            Font = new Font(string.IsNullOrEmpty(fontName) ? "Microsoft YaHei UI" : fontName,
+                            Math.Max(10, fontSize), FontStyle.Bold),
             ForeColor = Renderer.Palette[colorIndex],
             BackColor = Color.FromArgb(230, 0, 0, 0),
             BorderStyle = BorderStyle.FixedSingle
@@ -1559,7 +1787,9 @@ class CaptureForm : Form
                 End = textAnchor,
                 Text = text,
                 Color = Renderer.Palette[colorIndex],
-                Width = 3
+                Width = 3,
+                FontSize = Math.Max(10, fontSize),
+                FontName = fontName
             });
             LockFrozen();
         }
