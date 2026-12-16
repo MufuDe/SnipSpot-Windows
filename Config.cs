@@ -20,6 +20,8 @@ static class Config
     static string FilePath => Path.Combine(Dir, "settings.ini");
 
     public static bool PinShadow { get; set; } = false;      // Win 版先不画阴影，留开关
+    /// <summary>贴图比屏幕还大时，在角落画个小缩略图指示当前看到的是哪一块</summary>
+    public static bool PinMinimap { get; set; } = true;
     public static bool DirectCopy { get; set; } = false;     // 框完直接复制，不弹工具栏
     public static int HistoryMax { get; set; } = 100;
     public static bool Hints { get; set; } = true;
@@ -66,6 +68,7 @@ static class Config
                 switch (kv[0].Trim())
                 {
                     case "pinShadow": PinShadow = kv[1].Trim() == "1"; break;
+                    case "pinMinimap": PinMinimap = kv[1].Trim() == "1"; break;
                     case "directCopy": DirectCopy = kv[1].Trim() == "1"; break;
                     case "hints": Hints = kv[1].Trim() == "1"; break;
                     case "disableHotkeys": DisableHotkeys = kv[1].Trim() == "1"; break;
@@ -122,6 +125,7 @@ static class Config
             {
                 "# SnipSpot for Windows",
                 "pinShadow=" + (PinShadow ? "1" : "0"),
+                "pinMinimap=" + (PinMinimap ? "1" : "0"),
                 "directCopy=" + (DirectCopy ? "1" : "0"),
                 "hints=" + (Hints ? "1" : "0"),
                 "disableHotkeys=" + (DisableHotkeys ? "1" : "0"),
