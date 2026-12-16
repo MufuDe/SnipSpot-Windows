@@ -10,6 +10,7 @@ static class Program
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        ZoomBadge.Install();          // 缩放百分比角标的定时器只装一次
         Application.Run(new TrayContext());
     }
 }
