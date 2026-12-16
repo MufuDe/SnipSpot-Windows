@@ -341,11 +341,18 @@ sealed class Mp4Writer : IDisposable
         if (width < 16 || height < 16) throw new InvalidOperationException("录制区域太小");
 
         int mfVersion = (2 << 16) | 0x70;
-        int hr = MFStartup(mfVersion, 0);
-        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+        Stage("初始化 Media Foundation", () =>
+        {
+            int hr0 = MFStartup(mfVersion, 0);
+            if (hr0 < 0) Marshal.ThrowExceptionForHR(hr0);
+        });
 
-        hr = MFCreateSinkWriterFromURL(path, IntPtr.Zero, IntPtr.Zero, out writer);
-        if (hr < 0 || writer == null) throw new InvalidOperationException("创建 MP4 写入器失败（0x" + hr.ToString("X8") + "）");
+        Stage("创建 MP4 写入器（mp4 分流器）", () =>
+        {
+            int hr1 = MFCreateSinkWriterFromURL(path, IntPtr.Zero, IntPtr.Zero, out writer);
+            if (hr1 < 0 || writer == null)
+                throw new InvalidOperationException("返回 0x" + hr1.ToString("X8"));
+        });
 
         ulong rate = (ulong)fps;
         ulong frameSize = ((ulong)(uint)width << 32) | (uint)height;
@@ -360,8 +367,11 @@ sealed class Mp4Writer : IDisposable
         outType.SetUINT64(MF_MT_FRAME_SIZE, frameSize);
         outType.SetUINT64(MF_MT_FRAME_RATE, frameRate);
         outType.SetUINT32(MF_MT_MPEG2_PROFILE, 0x42);   // Baseline，兼容性最好
-        uint stream;
-        writer.AddStream(outType, out stream);
+        uint stream = 0;
+        // 这一步最容易出问题：MF 会去实例化 H.264 编码器 MFT。
+        // 精简版 / N 版 Windows 上编码器缺失或依赖的导出函数不全时，这里会返回 0x8007007F
+        // （Entry point was not found），报错必须说清楚是哪一步，否则看日志完全猜不到。
+        Stage("添加视频流（H.264 编码器）", () => writer.AddStream(outType, out stream));
         streamIndex = (int)stream;
 
         // 输入：BGRA（自下而上）
@@ -373,7 +383,7 @@ sealed class Mp4Writer : IDisposable
         inType.SetUINT64(MF_MT_FRAME_RATE, frameRate);
         inType.SetUINT32(MF_MT_DEFAULT_STRIDE, (uint)(width * 4));
         inType.SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, 1);
-        writer.SetInputMediaType(stream, inType, IntPtr.Zero);
+        Stage("设置视频输入格式（BGRA）", () => writer.SetInputMediaType(stream, inType, IntPtr.Zero));
 
         MARSHAL_ReleaseComObject(outType);
         MARSHAL_ReleaseComObject(inType);
@@ -389,7 +399,32 @@ sealed class Mp4Writer : IDisposable
         }
 
         bufferSize = (long)width * height * 4;
-        writer.BeginWriting();
+        Stage("开始写入（BeginWriting）", () => writer.BeginWriting());
+    }
+
+    /// <summary>
+    /// 分步执行 + 把 COM 的 HRESULT 摊平成人话。
+    /// COM 互操作抛出来的 COMException 只有一句 Win32 原文（比如 "Entry point was not found."），
+    /// 不带上"哪一步、HRESULT 多少"，用户和我们都只能干瞪眼。
+    /// </summary>
+    static void Stage(string what, Action body)
+    {
+        try
+        {
+            body();
+        }
+        catch (Exception ex)
+        {
+            int hr = ex.HResult;
+            string code = hr != 0 ? " · HRESULT 0x" + hr.ToString("X8") : "";
+            string msg = what + "失败" + code + "：" + ex.Message;
+            if (hr == unchecked((int)0x8007007F) || (ex.Message ?? "").IndexOf("Entry point", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                msg += "\r\n\r\n这台机器上找不到可用的 H.264 编码器（Windows 自带的「媒体基础」被精简过，" +
+                       "或者装的是 N 版）。解法：装一次「媒体功能包 Media Feature Pack」，或换台完整的 Win10/11。";
+            }
+            throw new InvalidOperationException(msg, ex);
+        }
     }
 
     void AddAudioStream()
