@@ -14,8 +14,9 @@ class RecordBorderForm : Form
         StartPosition = FormStartPosition.Manual;
         BackColor = Color.Magenta;
         TransparencyKey = Color.Magenta;
-        Bounds = new Rectangle(screenRect.X - 3, screenRect.Y - 3,
-                               screenRect.Width + 6, screenRect.Height + 6);
+        // 框画在选区外侧 2px：录制只拷贝选区内部，所以这圈线不会被录进视频
+        Bounds = new Rectangle(screenRect.X - 2, screenRect.Y - 2,
+                               screenRect.Width + 4, screenRect.Height + 4);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
     }
 
@@ -36,8 +37,9 @@ class RecordBorderForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var pen = new Pen(Color.FromArgb(255, 69, 58), 2f);
-        e.Graphics.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
+        // 和 mac 的 RecordingFrameView 同一个紫：srgb 0.64/0.45/0.98，1.5px
+        using var pen = new Pen(Color.FromArgb(242, 163, 115, 250), 1.5f);
+        e.Graphics.DrawRectangle(pen, 0.75f, 0.75f, Width - 2.5f, Height - 2.5f);
     }
 }
 

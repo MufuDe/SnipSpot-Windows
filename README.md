@@ -38,6 +38,17 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.9（2026-12-16）
+
+**三个真机报上来的 bug + 贴图首次提示。** 这版重点在「别再猜」：文字工具和 OCR 两个报错都在代码里找到了确定的原因，录屏闪退没找到确定原因但补上了日志。
+
+- **文字工具必崩**（截图里那个 .NET 未处理异常框）：`BeginText` 里给输入框设了 `BackColor = Color.FromArgb(230, 0, 0, 0)`，alpha 是 230 不是 255，而 `TextBox` 不支持半透明背景，赋值当场抛 `Control does not support transparent background colors.`。改成不透明 (24,24,26)，并给入口加了 try/catch —— 以后就算再出错也只弹一次提示，不会带崩截图界面。
+- **OCR 必报 `Cannot access a disposed object.`**：`RecognizeAsync` 里 `using (var s = stream.AsStreamForWrite())` 结束时，这个适配流会把底层的 `InMemoryRandomAccessStream` 一起关掉，紧接着的 `stream.Seek(0)` 就是在访问已释放对象 —— 所以这个错和用户的图、语言包都无关，是每按必错。改成用 `DataWriter` 自己写字节（`DetachStream` 后再 Dispose），全程只管一个流的生命周期；同时把 `SoftwareBitmap` 和识别调用一起放进 `using` 里。另外交给后台任务前先把位图克隆一份，避免调用方提前收图。
+- **录屏倒计时结束闪退**：这一条我在 macOS 上没法跑 WinForms，只能给出能落地的部分 ——① 全局兜底：`Application.ThreadException` + `AppDomain.UnhandledException` + `TaskScheduler.UnobservedTaskException` 全部接住，写 `%APPDATA%\SnipSpot\crash.log`（带时间、版本、完整堆栈），界面线程的错误弹提示后程序继续活着；② 录制顺序改成「先建控制条、再起录制线程」，起不来就只报一次错；③ 倒计时归零那一步包了 try/catch 并落盘。**如果这版还闪，`crash.log` 里会有现场，把那个文件发回来就能定位。**
+- **录制遮罩对齐 mac**：倒计时不再是一个飘在屏幕中间的小黑块，而是直接盖在要录的选区上 —— 选区压暗 25%、正中一个深色圆盘 + 大数字、下面一条「开始录制倒计时 · Esc 取消」，和 mac 的 `CountdownView` 同一套画法；归零后先隐藏再开录，不会被录进去。录制中的框线也从红 2px 换成 mac 的紫 (163,115,250) 1.5px，仍然画在选区外侧 2px，不会被录进视频。
+- **贴图首次使用提示**：第一次贴图时，图下方浮一条「双击贴图可关闭 · 右键有更多操作 · 空格回编辑」，4 秒后淡出，只弹一次（`settings.ini` 里的 `pinTipShown`，关掉气泡提示则不弹）。对齐 mac 的 `showFirstUseTipIfNeeded`。
+- 顺手纠正上一版给自己排的活：**mac 端贴图没有 ⌘= / ⌘- 缩放**（只有滚轮和触控板捏合），win 的键位（Esc / 空格 / Ctrl+C / Ctrl+S）已经和 mac 一一对应，所以这版不添加自定义快捷键，免得 win 单方面多出行为。
+
 ### 0.13.7（2026-12-16）
 
 **贴图缩放语义对齐 mac。** 上一版我说下一步做「贴图互相吸附 / Ctrl+Shift+数字切组 / 组内统一缩放」，这轮翻 mac 源码核对后确认：**mac 根本没有吸附，也没有组内统一缩放，切组是菜单 + ⌘F3 一条快捷键**（win 早就有 Ctrl+F3 和菜单项）。所以那三样不做，做了会变成 win 单方面多出来的行为。真正不一致的是缩放本身：

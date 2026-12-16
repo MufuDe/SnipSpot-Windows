@@ -1613,7 +1613,13 @@ class CaptureForm : Form
 
         if (sel.Contains(p))
         {
-            if (tool == Tool.Text) { BeginText(p); return; }
+            if (tool == Tool.Text)
+            {
+                // 文字框万一建不出来（字体/输入法之类），提示一下就好，别把整个截图界面带崩
+                try { BeginText(p); }
+                catch (Exception ex) { CrashLog.Report("文字工具", ex, true); }
+                return;
+            }
             if (tool == Tool.Number) { PlaceNumber(p); return; }
             drafting = new Annotation
             {
@@ -2146,7 +2152,9 @@ class CaptureForm : Form
             Font = new Font(string.IsNullOrEmpty(fontName) ? "Microsoft YaHei UI" : fontName,
                             Math.Max(10, fontSize), FontStyle.Bold),
             ForeColor = Renderer.Palette[colorIndex],
-            BackColor = Color.FromArgb(230, 0, 0, 0),
+            // 注意：TextBox 不支持透明背景色，BackColor 的 alpha 必须是 255，
+            // 否则 WinForms 直接抛 "Control does not support transparent background colors."
+            BackColor = Color.FromArgb(24, 24, 26),
             BorderStyle = BorderStyle.FixedSingle
         };
         textBox.KeyDown += (s, e) =>

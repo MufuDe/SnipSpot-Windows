@@ -34,6 +34,15 @@ static class OcrTool
 
     static void Run(Bitmap bmp)
     {
+        // 交给后台任务前先把像素拷一份：调用方随后可能把原图收掉
+        Bitmap copy;
+        try { copy = new Bitmap(bmp); }
+        catch (Exception ex)
+        {
+            CrashLog.Report("OCR 复制图像", ex, true);
+            return;
+        }
+
         var form = new OcrResultForm();
         form.Show();
         form.SetStatus("正在识别…");
@@ -41,12 +50,13 @@ static class OcrTool
         Task.Run(async () =>
         {
             string qr = null;
-            try { qr = DecodeQr(bmp); } catch (Exception) { }
+            try { qr = DecodeQr(copy); } catch (Exception) { }
 
             string text = null;
             string error = null;
-            try { text = await RecognizeAsync(bmp); }
+            try { text = await RecognizeAsync(copy); }
             catch (Exception ex) { error = ex.Message ?? "识别失败"; }
+            finally { try { copy.Dispose(); } catch (Exception) { } }
 
             // 用户可能已经关掉结果窗，此时任何 UI 交互都会抛 ObjectDisposedException
             try
@@ -112,30 +122,41 @@ static class OcrTool
 
         try
         {
-            SoftwareBitmap soft;
-            using (var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream())
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+
+            // 注意：AsStreamForWrite() 拿到的 Stream 一旦 Dispose，底层的 InMemoryRandomAccessStream
+            // 也一起被关掉，后面再 Seek/建 decoder 就是 "Cannot access a disposed object."。
+            // 所以这里自己写字节，全程只管一个 stream 的生命周期。
+            byte[] png;
+            using (var ms = new System.IO.MemoryStream())
             {
-                using (var s = stream.AsStreamForWrite())
-                {
-                    src.Save(s, ImageFormat.Png);
-                    s.Flush();
-                }
-                stream.Seek(0);
-                var decoder = await BitmapDecoder.CreateAsync(stream);
-                soft = await decoder.GetSoftwareBitmapAsync();
+                src.Save(ms, ImageFormat.Png);
+                png = ms.ToArray();
             }
+
+            var writer = new Windows.Storage.Streams.DataWriter(stream);
+            writer.WriteBytes(png);
+            await writer.StoreAsync();
+            writer.DetachStream();
+            writer.Dispose();
+
+            stream.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(stream);
 
             var engine = OcrEngine.TryCreateFromUserProfileLanguages();
             if (engine == null) engine = OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language("zh-Hans-CN"));
             if (engine == null) engine = OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language("en-US"));
             if (engine == null) throw new InvalidOperationException("系统里没有可用的 OCR 语言包（设置 → 时间和语言 → 语言 → 添加中文/英文的“光学字符识别”可选功能）");
 
-            var result = await engine.RecognizeAsync(soft);
             var sb = new StringBuilder();
-            foreach (var line in result.Lines)
+            using (var soft = await decoder.GetSoftwareBitmapAsync())
             {
-                if (sb.Length > 0) sb.Append('\n');
-                sb.Append(line.Text);
+                var result = await engine.RecognizeAsync(soft);
+                foreach (var line in result.Lines)
+                {
+                    if (sb.Length > 0) sb.Append('\n');
+                    sb.Append(line.Text);
+                }
             }
             return sb.ToString();
         }

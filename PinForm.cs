@@ -84,7 +84,26 @@ class PinForm : Form
     {
         base.OnShown(e);
         Render();
+        ShowFirstUseTipIfNeeded();
     }
+
+    /// <summary>第一次贴图时提示一遍用法（对齐 mac 的 showFirstUseTipIfNeeded，只提示一次）</summary>
+    void ShowFirstUseTipIfNeeded()
+    {
+        if (tipShown) return;
+        tipShown = true;
+        if (!Config.Hints || Config.PinTipShown) return;
+        Config.PinTipShown = true;
+        Config.Save();
+        try
+        {
+            TipChip.Show("双击贴图可关闭 · 右键有更多操作 · 空格回编辑",
+                         new Rectangle(ImageTopLeft, ImageSize), 4000);
+        }
+        catch (Exception) { }
+    }
+
+    bool tipShown;
 
     protected override void OnPaintBackground(PaintEventArgs e) { }
     protected override void OnPaint(PaintEventArgs e) { }
