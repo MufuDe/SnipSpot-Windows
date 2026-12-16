@@ -48,8 +48,8 @@ static class Recorder
         var r = new Rectangle(region.X, region.Y, Math.Max(32, region.Width & ~1), Math.Max(32, region.Height & ~1));
         if (Config.RecordCountdown)
         {
-            // 让用户有时间把要录的窗口摆好；倒计时窗自己先关掉再开录，不会被录进去
-            new CountdownForm(3, () => StartNow(r)).Show();
+            // 倒计时直接盖在选区上压暗（和 mac 一样），归零后自己先消失再开录，不会被录进去
+            new CountdownForm(3, () => StartNow(r), r, () => { }).Show();
             return;
         }
         StartNow(r);
@@ -58,16 +58,21 @@ static class Recorder
     static void StartNow(Rectangle r)
     {
         if (IsRecording) return;
+        RecordingSession session = null;
         try
         {
-            Current = new RecordingSession(r, 30);
-            Current.Start();
-            var form = new RecordingForm(Current);
+            session = new RecordingSession(r, 30);
+            // 先把控制条画出来，再起录制线程：窗口建失败就别开始录，只报错一次
+            var form = new RecordingForm(session);
+            Current = session;
             form.Show();
+            session.Start();
         }
         catch (Exception ex)
         {
+            try { session?.AbortQuietly(); } catch (Exception) { }
             Current = null;
+            CrashLog.Report("录制启动", ex, true);
             MessageBox.Show("录制启动失败：" + ex.Message + "\n\n（系统需要 Media Foundation 的 H.264 编码器，Win10/11 默认自带）",
                 "SnipSpot 录制", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -141,6 +146,13 @@ class RecordingSession
     public void TogglePause()
     {
         paused = !paused;
+    }
+
+    /// <summary>还没真正开录就失败时用：只把线程收掉，不弹任何东西</summary>
+    public void AbortQuietly()
+    {
+        stopping = true;
+        try { thread?.Join(1500); } catch (Exception) { }
     }
 
     public void Stop()

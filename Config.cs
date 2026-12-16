@@ -25,6 +25,7 @@ static class Config
     public static bool DirectCopy { get; set; } = false;     // 框完直接复制，不弹工具栏
     public static int HistoryMax { get; set; } = 100;
     public static bool Hints { get; set; } = true;
+    public static bool PinTipShown { get; set; } = false;   // 首次贴图的用法提示只弹一次
     /// <summary>临时把所有全局快捷键停掉（别的软件冲突时用）</summary>
     public static bool DisableHotkeys { get; set; } = false;
 
@@ -71,6 +72,7 @@ static class Config
                     case "pinMinimap": PinMinimap = kv[1].Trim() == "1"; break;
                     case "directCopy": DirectCopy = kv[1].Trim() == "1"; break;
                     case "hints": Hints = kv[1].Trim() == "1"; break;
+                    case "pinTipShown": PinTipShown = kv[1].Trim() == "1"; break;
                     case "disableHotkeys": DisableHotkeys = kv[1].Trim() == "1"; break;
                     case "menuHidden":
                         MenuHidden.Clear();
@@ -128,6 +130,7 @@ static class Config
                 "pinMinimap=" + (PinMinimap ? "1" : "0"),
                 "directCopy=" + (DirectCopy ? "1" : "0"),
                 "hints=" + (Hints ? "1" : "0"),
+                "pinTipShown=" + (PinTipShown ? "1" : "0"),
                 "disableHotkeys=" + (DisableHotkeys ? "1" : "0"),
                 "menuHidden=" + string.Join(",", MenuHidden),
                 "historyMax=" + HistoryMax,
