@@ -45,6 +45,8 @@ class PinForm : Form
         BackColor = Color.Fuchsia;   // 分层窗口下不可见，只为了不闪白
         KeyPreview = true;
         Group = CurrentGroup;
+        zoom = ClampZoom(zoom);
+        FitToScreen();      // 比整块屏幕还大（比如多屏拼接图）时先等比缩进来，和 mac 一致
         LayoutNow();
         Location = new Point(pos.X - Pad, pos.Y - Pad);
         All.Add(this);
@@ -187,6 +189,42 @@ class PinForm : Form
             g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
     }
 
+    // ---------- 缩放范围：和 mac 的 zoom(by:) 用同一套限制 ----------
+
+    Screen HostScreen
+    {
+        get
+        {
+            try
+            {
+                return IsHandleCreated
+                    ? Screen.FromPoint(ImageTopLeft)
+                    : (Screen.FromPoint(Cursor.Position) ?? Screen.PrimaryScreen);
+            }
+            catch (Exception) { return Screen.PrimaryScreen; }
+        }
+    }
+
+    /// <summary>mac：上限 = max(屏宽 × 2.5, 图宽 × 2)，下限是缩到 60px 宽</summary>
+    float ClampZoom(float z)
+    {
+        double maxW = Math.Max(HostScreen.WorkingArea.Width * 2.5, img.Width * 2.0);
+        double lo = 60.0 / img.Width;
+        double hi = Math.Max(lo, maxW / img.Width);
+        return (float)Math.Max(lo, Math.Min(hi, z));
+    }
+
+    /// <summary>mac 建窗时：只有比整块屏幕还大才等比缩进屏幕，正常截图是 1:1 原样贴</summary>
+    void FitToScreen()
+    {
+        var wa = HostScreen.WorkingArea;
+        double k = Math.Min(1.0, Math.Min((double)wa.Width / img.Width, (double)wa.Height / img.Height));
+        if (k < 1.0) zoom = ClampZoom((float)(zoom * k));
+    }
+
+    /// <summary>当前显示为原图像素的百分之几（mac 角标同一口径：显示宽度 / 图片像素宽）</summary>
+    int PercentNow => (int)Math.Round(zoom * 100);
+
     /// <summary>在图片外侧画一圈渐变阴影（下偏移一点，像被光照着）</summary>
     static void DrawShadow(Graphics g, Rectangle rect)
     {
@@ -288,6 +326,7 @@ class PinForm : Form
             var now = Cursor.Position;
             Location = new Point(Location.X + now.X - dragFrom.X, Location.Y + now.Y - dragFrom.Y);
             Render();
+            ZoomBadge.HideNow();      // 拖的时候别留着缩放角标
             dragFrom = now;
         }
     }
@@ -316,7 +355,7 @@ class PinForm : Form
         var relX = (cursor.X - topLeft.X) / (float)Math.Max(1, size.Width);
         var relY = (cursor.Y - topLeft.Y) / (float)Math.Max(1, size.Height);
 
-        zoom = Math.Max(0.1f, Math.Min(8f, zoom * (e.Delta > 0 ? 1.1f : 0.9f)));
+        zoom = ClampZoom(zoom * (e.Delta > 0 ? 1.1f : 0.9f));
         LayoutNow();
 
         var next = ImageSize;
@@ -324,6 +363,7 @@ class PinForm : Form
         Location = new Point((int)(cursor.X - relX * next.Width) - Pad,
                              (int)(cursor.Y - relY * next.Height) - Pad);
         Render();
+        ZoomBadge.Show(PercentNow, new Rectangle(ImageTopLeft, ImageSize));
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -388,7 +428,7 @@ class PinForm : Form
         menu.Items.Add("编辑这张（空格）", null, (s, e) => EditThis());
         menu.Items.Add(new ToolStripSeparator());
 
-        var zoomItem = new ToolStripMenuItem("缩放 " + Math.Round(zoom * 100) + "%（滚轮缩放）") { Enabled = false };
+        var zoomItem = new ToolStripMenuItem("缩放 " + PercentNow + "%（滚轮缩放）") { Enabled = false };
         menu.Items.Add(zoomItem);
         var miniItem = new ToolStripMenuItem("显示缩略图（图比屏幕大时，悬停出现）") { Checked = Config.PinMinimap };
         miniItem.Click += (s, e) =>
