@@ -12,6 +12,15 @@ class PinForm : Form
     public static int CurrentGroup = 0;
     public int Group = 0;
 
+    /// <summary>组状态变了（换组、移组、增删贴图）：托盘菜单要重画张数</summary>
+    public static event Action GroupsChanged;
+    /// <summary>给用户的一句提示（托盘负责弹气泡）</summary>
+    public static Action<string> Notify;
+
+    public static void NotifyGroupsChanged() => GroupsChanged?.Invoke();
+
+    public static int CountIn(int group) => All.Count(x => !x.IsDisposed && x.Group == group);
+
     /// <summary>阴影留白：窗口比图片四周各多这么多，用来画柔和阴影</summary>
     const int ShadowPad = 26;
 
@@ -50,6 +59,7 @@ class PinForm : Form
         LayoutNow();
         Location = new Point(pos.X - Pad, pos.Y - Pad);
         All.Add(this);
+        NotifyGroupsChanged();
     }
 
     // ---------- 分层窗口 ----------
@@ -451,6 +461,17 @@ class PinForm : Form
         follow.Click += (s, e) => SetShadow(null);
         menu.Items.Add(follow);
 
+        int other = 1 - Group;
+        var move = new ToolStripMenuItem("移到第 " + (other + 1) + " 组（当前第 " + (Group + 1) + " 组，共 "
+                                         + All.Count(x => !x.IsDisposed && x.Group == Group) + " 张）");
+        move.Click += (s, e) =>
+        {
+            MoveToOtherGroup();
+            if (Group != CurrentGroup)
+                Notify?.Invoke("已移到第 " + (Group + 1) + " 组，按 Ctrl+F3 切过去看");
+        };
+        menu.Items.Add(move);
+
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("关闭这张（Esc / 双击）", null, (s, e) => Close());
         menu.Items.Add("关闭全部贴图", null, (s, e) => CloseAll());
@@ -473,19 +494,34 @@ class PinForm : Form
         mini?.Dispose();
         mini = null;
         All.Remove(this);
+        NotifyGroupsChanged();
         base.OnClosed(e);
     }
 
     /// <summary>切到另一组：本组显示、另一组隐藏</summary>
-    public static int SwitchGroup()
+    public static int SwitchGroup() => SwitchTo(1 - CurrentGroup);
+
+    /// <summary>切到指定组（0/1）：本组显示、另一组隐藏</summary>
+    public static int SwitchTo(int group)
     {
-        CurrentGroup = 1 - CurrentGroup;
+        CurrentGroup = group == 1 ? 1 : 0;
         foreach (var p in All)
         {
+            if (p.IsDisposed) continue;
+            p.hiddenAll = false;                  // 换组会取消「隐藏所有」，和 mac swap 时一致
             if (p.Group == CurrentGroup) p.Show();
             else p.Hide();
         }
+        NotifyGroupsChanged();
         return CurrentGroup;
+    }
+
+    /// <summary>把这张贴图挪到另一组；挪完它就不在当前组里了，直接收起来</summary>
+    void MoveToOtherGroup()
+    {
+        Group = 1 - Group;
+        if (Group != CurrentGroup) Hide();
+        NotifyGroupsChanged();
     }
 
     static void CloseAll()

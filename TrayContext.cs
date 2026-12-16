@@ -211,13 +211,12 @@ class TrayContext : ApplicationContext
             RefreshDynamic();
         });
         Add("pintoggle", "贴图", miPinToggle);
-        miGroup = Item("切换到另一贴图组", "Ctrl+F3", (s, e) =>
-        {
-            PinForm.SwitchGroup();
-            RefreshDynamic();
-            if (Config.Hints) Balloon("贴图组", "现在是第 " + (PinForm.CurrentGroup + 1) + " 组");
-        });
+        miGroup = new ToolStripMenuItem("贴图组");
+        miGroup.DropDownOpening += (s, e) => FillPinGroups(miGroup);
         Add("pingroup", "贴图", miGroup);
+
+        PinForm.GroupsChanged += () => { try { RefreshDynamic(); } catch (Exception) { } };
+        PinForm.Notify = msg => { if (Config.Hints) Balloon("贴图", msg); };
 
         miRecents = new ToolStripMenuItem("最近捕获");
         miRecents.DropDownOpening += (s, e) => FillRecents(miRecents);
@@ -274,7 +273,7 @@ class TrayContext : ApplicationContext
             catch (Exception) { }
         }));
         Add("about", "其它", Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.13.7\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.13.8\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         Add("quit", "其它", Item("退出", "", (s, e) => Quit()), true);
     }
@@ -284,7 +283,8 @@ class TrayContext : ApplicationContext
         if (miPinToggle != null)
             miPinToggle.Text = PinForm.All.Any(p => p.Visible) ? "隐藏所有贴图" : "显示所有贴图";
         if (miGroup != null)
-            miGroup.Text = "切换到另一贴图组（现在第 " + (PinForm.CurrentGroup + 1) + " 组）";
+            miGroup.Text = "贴图组（第 " + (PinForm.CurrentGroup + 1) + " 组 · "
+                           + PinForm.CountIn(PinForm.CurrentGroup) + " 张）";
         if (miClear != null)
         {
             var n = Config.HistoryCount();
@@ -299,6 +299,38 @@ class TrayContext : ApplicationContext
             item.ShortcutKeyDisplayString = shortcut;
         item.Click += onClick;
         return item;
+    }
+
+    /// <summary>贴图组子菜单：两组各多少张、当前是哪组（勾选），点一条直接切过去</summary>
+    void FillPinGroups(ToolStripMenuItem parent)
+    {
+        parent.DropDownItems.Clear();
+        for (int g = 0; g < 2; g++)
+        {
+            int group = g;
+            int n = PinForm.CountIn(g);
+            var item = new ToolStripMenuItem("第 " + (g + 1) + " 组 · " + n + " 张" + (g == PinForm.CurrentGroup ? "（当前）" : ""))
+            {
+                Checked = g == PinForm.CurrentGroup,
+                CheckOnClick = false,
+                Enabled = n > 0 || g == PinForm.CurrentGroup
+            };
+            item.Click += (s, e) =>
+            {
+                PinForm.SwitchTo(group);
+                RefreshDynamic();
+            };
+            parent.DropDownItems.Add(item);
+        }
+        parent.DropDownItems.Add(new ToolStripSeparator());
+        parent.DropDownItems.Add(Item("切换到另一组", "Ctrl+F3", (s, e) =>
+        {
+            PinForm.SwitchGroup();
+            RefreshDynamic();
+            if (Config.Hints) Balloon("贴图组", "现在是第 " + (PinForm.CurrentGroup + 1) + " 组 · "
+                                               + PinForm.CountIn(PinForm.CurrentGroup) + " 张");
+        }));
+        parent.DropDownItems.Add(new ToolStripMenuItem("在贴图上右键 → 移到另一组") { Enabled = false });
     }
 
     // ---------- 最近捕获 ----------
