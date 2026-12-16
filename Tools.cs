@@ -14,6 +14,10 @@ class Annotation
     public Color Color = Color.Red;
     public int Width = 3;
     public int Number;
+    /// <summary>文字字号（像素），&lt;=0 时按线宽推算</summary>
+    public int FontSize;
+    /// <summary>文字字体名，空串表示默认字体</summary>
+    public string FontName = "";
 }
 
 /// <summary>标注模型与绘制（GDI+），坐标与截图位图一致</summary>
@@ -61,7 +65,7 @@ static class Renderer
                 }
                 case Tool.Text:
                 {
-                    using var font = new Font("Microsoft YaHei UI", Math.Max(14, a.Width * 5.5f), FontStyle.Bold, GraphicsUnit.Pixel);
+                    using var font = TextFont(a);
                     using var shadow = new SolidBrush(Color.FromArgb(140, 0, 0, 0));
                     using var brush = new SolidBrush(a.Color);
                     var pos = new PointF(a.Start.X, a.Start.Y);
@@ -74,8 +78,9 @@ static class Renderer
                     var r = Norm(a.Start, a.End);
                     r.Intersect(frame);
                     if (source == null || r.Width < 2 || r.Height < 2) break;
-                    int bw = Math.Max(1, r.Width / 14);
-                    int bh = Math.Max(1, r.Height / 14);
+                    int grain = Math.Max(3, a.Width);
+                    int bw = Math.Max(1, r.Width / grain);
+                    int bh = Math.Max(1, r.Height / grain);
                     using var small = new Bitmap(bw, bh);
                     using (var sg = Graphics.FromImage(small))
                     {
@@ -109,6 +114,15 @@ static class Renderer
                 }
             }
         }
+    }
+
+    /// <summary>文字标注该用的字体：按 FontName 找，找不到退回雅黑</summary>
+    public static Font TextFont(Annotation a)
+    {
+        float size = a.FontSize > 0 ? a.FontSize : Math.Max(14, a.Width * 5.5f);
+        string name = string.IsNullOrEmpty(a.FontName) ? "Microsoft YaHei UI" : a.FontName;
+        try { return new Font(name, size, FontStyle.Bold, GraphicsUnit.Pixel); }
+        catch { return new Font("Microsoft YaHei UI", size, FontStyle.Bold, GraphicsUnit.Pixel); }
     }
 
     static void DrawArrow(Graphics g, Pen pen, Annotation a)
@@ -158,7 +172,7 @@ static class Renderer
             }
             case Tool.Text:
             {
-                float fs = Math.Max(14, a.Width * 5.5f);
+                float fs = a.FontSize > 0 ? a.FontSize : Math.Max(14, a.Width * 5.5f);
                 int w = Math.Max(10, (int)((a.Text ?? "").Length * fs * 0.62f));
                 return new Rectangle(a.Start.X, a.Start.Y, w, (int)(fs * 1.35f));
             }
@@ -244,7 +258,9 @@ static class Renderer
                 Text = a.Text,
                 Color = a.Color,
                 Width = a.Width,
-                Number = a.Number
+                Number = a.Number,
+                FontSize = a.FontSize,
+                FontName = a.FontName
             };
             foreach (var p in a.Points) c.Points.Add(new Point(p.X + dx, p.Y + dy));
             list.Add(c);
