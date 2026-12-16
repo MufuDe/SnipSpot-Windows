@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 
 namespace SnipSpot;
 
-enum Tool { Rect, Ellipse, Arrow, Pen, Text, Mosaic, Number }
+enum Tool { Rect, Ellipse, Arrow, Pen, Text, Mosaic, Number, Highlight }
 
 /// <summary>线型：实线 / 虚线</summary>
 enum LineStyle { Solid, Dashed }
@@ -79,6 +79,20 @@ static class Renderer
                 {
                     if (a.Points.Count < 2) break;
                     g.DrawLines(pen, a.Points.ToArray());
+                    break;
+                }
+                case Tool.Highlight:
+                {
+                    if (a.Points.Count < 2) break;
+                    // 马克笔：半透明、粗、圆头，压在文字上还能看清字
+                    using var hl = new Pen(Color.FromArgb(78, a.Color), a.Width)
+                    {
+                        StartCap = LineCap.Round,
+                        EndCap = LineCap.Round,
+                        LineJoin = LineJoin.Round
+                    };
+                    if (a.LineStyle == LineStyle.Dashed) ApplyDash(hl, a.Width);
+                    g.DrawLines(hl, a.Points.ToArray());
                     break;
                 }
                 case Tool.Text:
@@ -204,6 +218,17 @@ static class Renderer
                 var r = Norm(a.Start, a.End);
                 return Rectangle.Inflate(r, (int)(a.Width * 2.5) + 6, (int)(a.Width * 2.5) + 6);
             }
+            case Tool.Highlight:
+            {
+                if (a.Points.Count == 0) return Rectangle.Empty;
+                int hminX = int.MaxValue, hminY = int.MaxValue, hmaxX = int.MinValue, hmaxY = int.MinValue;
+                foreach (var p in a.Points)
+                {
+                    hminX = Math.Min(hminX, p.X); hminY = Math.Min(hminY, p.Y);
+                    hmaxX = Math.Max(hmaxX, p.X); hmaxY = Math.Max(hmaxY, p.Y);
+                }
+                return Rectangle.Inflate(Rectangle.FromLTRB(hminX, hminY, hmaxX, hmaxY), a.Width / 2, a.Width / 2);
+            }
             case Tool.Pen:
             {
                 if (a.Points.Count == 0) return Rectangle.Empty;
@@ -268,6 +293,7 @@ static class Renderer
                     if (NearSegment(p, a.Start, a.End, tol + 6)) return i;
                     break;
                 case Tool.Pen:
+                case Tool.Highlight:
                     for (int k = 1; k < a.Points.Count; k++)
                         if (NearSegment(p, a.Points[k - 1], a.Points[k], tol)) return i;
                     break;
