@@ -185,7 +185,7 @@ class RecordingForm : Form
                 var duration = session.Duration;
                 var bytes = session.FileBytes;
                 Close();
-                new RecordResultForm(path, thumb, duration, bytes, session.HasAudio).Show();
+                new RecordResultForm(path, thumb, duration, bytes, session.HasAudio, session.Format).Show();
             }));
         }
         catch (Exception) { }
@@ -257,7 +257,7 @@ class RecordResultForm : Form
 {
     readonly string path;
 
-    public RecordResultForm(string path, Bitmap thumb, TimeSpan duration, long bytes, bool hasAudio)
+    public RecordResultForm(string path, Bitmap thumb, TimeSpan duration, long bytes, bool hasAudio, string format = "H.264 MP4")
     {
         this.path = path;
         Text = "录制完成";
@@ -290,8 +290,8 @@ class RecordResultForm : Form
         var info = new Label
         {
             Text = "时长 " + (duration.TotalHours >= 1 ? ((int)duration.TotalHours) + ":" + duration.ToString("mm\\:ss") : duration.ToString("mm\\:ss"))
-                 + "    ·    " + (bytes / 1024.0 / 1024.0).ToString("0.0") + " MB    ·    H.264 MP4"
-                 + (hasAudio ? " + AAC 声音" : "（静音）"),
+                 + "    ·    " + (bytes / 1024.0 / 1024.0).ToString("0.0") + " MB    ·    " + format
+                 + (hasAudio ? (format.Contains("AVI") ? " + PCM 声音" : " + AAC 声音") : "（静音）"),
             ForeColor = Color.FromArgb(150, 152, 160),
             Font = new Font("Microsoft YaHei UI", 9f),
             Bounds = new Rectangle(16, 228, 492, 20)
@@ -299,11 +299,24 @@ class RecordResultForm : Form
         Controls.Add(info);
 
         int bx = 16;
-        bx = AddButton("编辑视频", bx, Color.FromArgb(88, 86, 214), () =>
+        // MJPEG AVI 是降级产物：视频编辑器靠 Media Foundation 解码，那台机器本来就是 MF 不全，
+        // 所以不提供「编辑视频」，改成直接用系统播放器打开
+        if (path.EndsWith(".avi", StringComparison.OrdinalIgnoreCase))
         {
-            try { new VideoEditorForm(path, duration).Show(); }
-            catch (Exception ex) { MessageBox.Show("打不开编辑器：" + ex.Message); }
-        });
+            bx = AddButton("播放", bx, Color.FromArgb(88, 86, 214), () =>
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
+                catch (Exception ex) { MessageBox.Show("打不开播放器：" + ex.Message); }
+            });
+        }
+        else
+        {
+            bx = AddButton("编辑视频", bx, Color.FromArgb(88, 86, 214), () =>
+            {
+                try { new VideoEditorForm(path, duration).Show(); }
+                catch (Exception ex) { MessageBox.Show("打不开编辑器：" + ex.Message); }
+            });
+        }
         bx = AddButton("拷贝视频", bx, Color.FromArgb(10, 132, 255), () =>
         {
             try

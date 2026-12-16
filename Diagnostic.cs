@@ -132,6 +132,30 @@ static class Diagnostic
             try { w?.Dispose(); } catch (Exception) { }
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
         }
+
+        // 备用编码器（MJPEG AVI）也试一次：MF 挂了的话录制会自动走这条路
+        string tmpAvi = Path.Combine(Path.GetTempPath(), "snipspot-diag-" + Guid.NewGuid().ToString("N") + ".avi");
+        AviMjpegWriter a = null;
+        try
+        {
+            a = new AviMjpegWriter(tmpAvi, 320, 240, 30, false);
+            var frame2 = new byte[320 * 240 * 4];
+            for (int i = 0; i < 3; i++) a.WriteFrame(frame2, i * 333_333L, 333_333L);
+            a.Close();
+            a.Dispose();
+            a = null;
+            line("  备用编码（MJPEG AVI）：可用，试写 3 帧得到 " + new FileInfo(tmpAvi).Length + " 字节");
+        }
+        catch (Exception ex)
+        {
+            line("  备用编码（MJPEG AVI）：不可用 —— " + ex.Message);
+        }
+        finally
+        {
+            try { a?.Abort(); } catch (Exception) { }
+            try { a?.Dispose(); } catch (Exception) { }
+            try { if (File.Exists(tmpAvi)) File.Delete(tmpAvi); } catch (Exception) { }
+        }
     }
 
     // ---------- 4. 声音设备 ----------

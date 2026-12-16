@@ -102,7 +102,7 @@ class RecordingSession
 {
     readonly Rectangle rect;
     readonly int fps;
-    readonly string path;
+    string path;   // 可能从 .mp4 改成 .avi（降级到 MJPEG 时）
     readonly int width, height;
     Thread thread;
     volatile bool stopping;
@@ -126,6 +126,8 @@ class RecordingSession
 
     public Rectangle Rect => rect;
     public string Path => path;
+    /// <summary>真正用上的编码：H.264 MP4 / MJPEG AVI</summary>
+    public string Format { get; private set; } = "H.264 MP4";
 
     public RecordingSession(Rectangle region, int fps)
     {
@@ -172,7 +174,7 @@ class RecordingSession
 
     void Loop()
     {
-        Mp4Writer writer = null;
+        IVideoWriter writer = null;
         clock.Restart();
         var sw = clock;
         long lastTime = 0;
@@ -208,8 +210,32 @@ class RecordingSession
                 mixer = new AudioMixer(mic, sysAudio, () => RecordedTicks);
                 mixer.Start();
             }
-            HasAudio = mixer != null;
-            writer = new Mp4Writer(path, width, height, this.fps, mixer != null);
+            bool wantAudio = mixer != null;
+            try
+            {
+                writer = new Mp4Writer(path, width, height, this.fps, wantAudio);
+                HasAudio = writer.AudioEnabled && wantAudio;
+                Format = "H.264 MP4";
+            }
+            catch (Exception exMp4)
+            {
+                // 这台机器上没有可用的 H.264 编码器（精简版 / N 版常见）：
+                // 退到 MJPEG + AVI，只靠 GDI+ 的 JPEG 编码器，任何 Windows 都能跑。
+                var avi = System.IO.Path.ChangeExtension(path, ".avi");
+                try
+                {
+                    writer = new AviMjpegWriter(avi, width, height, this.fps, wantAudio);
+                    path = avi;
+                    HasAudio = wantAudio;
+                    Format = "MJPEG AVI";
+                    Toast("这台机器没有可用的 H.264 编码器，已自动改用 MJPEG（AVI）录制，文件会明显大一些");
+                }
+                catch (Exception exAvi)
+                {
+                    throw new InvalidOperationException(
+                        "两种编码都启动失败：\r\n· MP4：" + exMp4.Message + "\r\n· AVI：" + exAvi.Message);
+                }
+            }
 
             using var bmp = new Bitmap(width, height, PixelFormat.Format32bppRgb);
             using var g = Graphics.FromImage(bmp);
@@ -322,8 +348,18 @@ class RecordingSession
     }
 }
 
+/// <summary>录制写入器的统一接口：正常走 MF 出 H.264 MP4，机器不支持时降级成 MJPEG AVI</summary>
+interface IVideoWriter : IDisposable
+{
+    bool AudioEnabled { get; }
+    void WriteFrame(byte[] frame, long time, long duration);
+    void WriteAudio(byte[] pcm);
+    void Close();
+    void Abort();
+}
+
 /// <summary>Media Foundation 的 IMFSinkWriter 包装：RGB32 进、H.264 MP4 出</summary>
-sealed class Mp4Writer : IDisposable
+sealed class Mp4Writer : IVideoWriter
 {
     IMFSinkWriter writer;
     int streamIndex;
