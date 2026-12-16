@@ -23,12 +23,14 @@ sealed class VideoEditorForm : Form
     readonly List<VideoFreezeLayer> freezes = new List<VideoFreezeLayer>();
     readonly List<VideoDrawLayer> draws = new List<VideoDrawLayer>();
     readonly ListBox drawList;
-    readonly List<ShapePick> shapePicks = new List<ShapePick>();
+    readonly SegRow shapeRow, styleRow, headRow;
     readonly SwatchRow drawSwatches;
     readonly ParamBar drawWidth;
     VShape currentShape = VShape.Arrow;
     Color currentColor = Color.FromArgb(255, 59, 48);
     int currentWidthPx = 9;
+    bool currentDashed;
+    int currentHead;
     int penWidthPx = 9, hlWidthPx = 24;
     VideoDrawLayer ghost;
     bool drawing, movingDraw;
@@ -97,40 +99,66 @@ sealed class VideoEditorForm : Form
         // ---- 左：画标注的工具 ----
         Controls.Add(new Label
         {
-            Text = "在预览上拖一下就能画（先选形状）；点中已有标注可以拖着挪位置",
+            Text = "在预览上拖一下就能画；点中已有标注可以拖着挪位置；改线型/颜色只影响选中的那一笔",
             ForeColor = Color.FromArgb(146, 148, 156),
             Font = new Font("Microsoft YaHei UI", 8.5f),
             Bounds = new Rectangle(20, 366, 480, 20)
         });
 
-        var shapes = new[] { VShape.Arrow, VShape.Rect, VShape.Ellipse, VShape.Highlight };
-        for (int i = 0; i < shapes.Length; i++)
+        shapeRow = new SegRow
         {
-            var pick = new ShapePick
-            {
-                Shape = shapes[i],
-                Font = new Font("Microsoft YaHei UI", 9f),
-                Bounds = new Rectangle(20 + i * 120, 390, 114, 30),
-                Selected = shapes[i] == currentShape
-            };
-            pick.Click += (s, e) =>
-            {
-                var next = ((ShapePick)s).Shape;
-                if (next == VShape.Highlight && currentShape != VShape.Highlight) { penWidthPx = currentWidthPx; currentWidthPx = hlWidthPx; }
-                else if (next != VShape.Highlight && currentShape == VShape.Highlight) { hlWidthPx = currentWidthPx; currentWidthPx = penWidthPx; }
-                currentShape = next;
-                foreach (var q in shapePicks) q.Selected = q.Shape == currentShape;
-                drawWidth.SetRange(2, 120, currentWidthPx);
-                ApplyDrawStyleToSelection();
-                UpdateDrawHint();
-            };
-            shapePicks.Add(pick);
-            Controls.Add(pick);
-        }
+            Items = new[] { "箭头", "矩形", "椭圆", "高亮" },
+            Caption = "形状",
+            Font = new Font("Microsoft YaHei UI", 9f),
+            Bounds = new Rectangle(20, 388, 480, 26),
+            SelectedIndex = 0
+        };
+        shapeRow.SelectionChanged += i =>
+        {
+            var next = (VShape)i;
+            if (next == VShape.Highlight && currentShape != VShape.Highlight) { penWidthPx = currentWidthPx; currentWidthPx = hlWidthPx; }
+            else if (next != VShape.Highlight && currentShape == VShape.Highlight) { hlWidthPx = currentWidthPx; currentWidthPx = penWidthPx; }
+            currentShape = next;
+            headRow.Visible = currentShape == VShape.Arrow;
+            drawWidth.SetRange(2, 120, currentWidthPx);
+            // 形状只决定「下一笔画什么」，不回头改已经画好的那一笔（和 macOS 一致）
+            UpdateDrawHint();
+        };
+        Controls.Add(shapeRow);
+
+        styleRow = new SegRow
+        {
+            Items = new[] { "实线", "虚线" },
+            Caption = "线型",
+            Font = new Font("Microsoft YaHei UI", 9f),
+            Bounds = new Rectangle(20, 420, 232, 26),
+            SelectedIndex = 0
+        };
+        styleRow.SelectionChanged += i =>
+        {
+            currentDashed = i == 1;
+            ApplyDrawStyleToSelection();
+        };
+        Controls.Add(styleRow);
+
+        headRow = new SegRow
+        {
+            Items = new[] { "右", "左", "双", "无" },
+            Caption = "箭头",
+            Font = new Font("Microsoft YaHei UI", 9f),
+            Bounds = new Rectangle(264, 420, 236, 26),
+            SelectedIndex = 0
+        };
+        headRow.SelectionChanged += i =>
+        {
+            currentHead = i;
+            ApplyDrawStyleToSelection();
+        };
+        Controls.Add(headRow);
 
         drawSwatches = new SwatchRow
         {
-            Bounds = new Rectangle(20, 428, 480, 24),
+            Bounds = new Rectangle(20, 452, 480, 24),
             SelectedIndex = SwatchRow.Palette.Length > 0 ? 0 : 0
         };
         drawSwatches.Picked += c =>
@@ -144,7 +172,7 @@ sealed class VideoEditorForm : Form
 
         drawWidth = new ParamBar
         {
-            Bounds = new Rectangle(20, 458, 480, 34),
+            Bounds = new Rectangle(20, 482, 480, 34),
             Caption = "线宽",
             Suffix = " px",
             Font = new Font("Microsoft YaHei UI", 9f)
@@ -682,7 +710,8 @@ sealed class VideoEditorForm : Form
             case VShape.Highlight: how = "拖一道高亮"; break;
             default: how = "从尾巴拖到箭头尖"; break;
         }
-        status.Text = "当前工具：" + currentShape.Title() + "（" + how + "，" + currentWidthPx + " px）";
+        status.Text = "当前工具：" + currentShape.Title() + "（" + how + "，" + currentWidthPx + " px，"
+                      + (currentDashed ? "虚线" : "实线") + "）";
     }
 
     void SyncFromDrawSelection()
@@ -696,8 +725,13 @@ sealed class VideoEditorForm : Form
             currentColor = d.Color;
             currentWidthPx = VideoDrawRenderer.PxAt1080(d);
             if (d.Shape == VShape.Highlight) hlWidthPx = currentWidthPx; else penWidthPx = currentWidthPx;
+            currentDashed = d.Dashed;
+            currentHead = d.Head;
+            headRow.Visible = currentShape == VShape.Arrow;
             syncingDraw = true;
-            foreach (var p in shapePicks) p.Selected = p.Shape == currentShape;
+            shapeRow.SelectedIndex = (int)currentShape;
+            styleRow.SelectedIndex = currentDashed ? 1 : 0;
+            headRow.SelectedIndex = currentHead;
             drawSwatches.SelectedIndex = NearestSwatch(d.Color);
             drawWidth.SetRange(2, 120, currentWidthPx);
             syncingDraw = false;
@@ -725,8 +759,9 @@ sealed class VideoEditorForm : Form
         if (selDraw >= 0 && selDraw < draws.Count)
         {
             var d = draws[selDraw];
-            d.Shape = currentShape;
             d.Color = currentColor;
+            d.Dashed = currentDashed;
+            d.Head = currentHead;
             VideoDrawRenderer.SetPxAt1080(d, currentWidthPx);
             RebuildDrawList(selDraw);
         }
@@ -828,6 +863,8 @@ sealed class VideoEditorForm : Form
             Shape = currentShape,
             Color = currentColor,
             X1 = nx, Y1 = ny, X2 = nx, Y2 = ny,
+            Dashed = currentDashed,
+            Head = currentHead,
             StartSec = Math.Round(Math.Max(0, Math.Min(CurrentTime, Math.Max(0, duration - 0.1))), 1),
             EndSec = duration
         };
@@ -1031,7 +1068,7 @@ sealed class VideoEditorForm : Form
         drawList.Enabled = on;
         drawWidth.Enabled = on;
         drawSwatches.Enabled = on;
-        foreach (var p in shapePicks) p.Enabled = on;
+        shapeRow.Enabled = styleRow.Enabled = headRow.Enabled = on;
         preview.Cursor = on ? Cursors.Cross : Cursors.Default;
         closeBtn.Text = on ? "关闭" : "取消";
     }
