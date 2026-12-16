@@ -49,7 +49,9 @@ class CaptureForm : Form
     readonly List<(Rectangle rect, int action)> toolbarItems = new List<(Rectangle, int)>();
 
     // 参数条（粗细 / 字号 / 字体）
-    Rectangle paramRect, paramTrack, paramValueRect, paramFontRect;
+    Rectangle paramRect, paramTrack, paramValueRect, paramFontRect, paramStyleRect, paramHeadRect;
+    LineStyle lineStyle = LineStyle.Solid;
+    ArrowHead arrowHead = ArrowHead.End;
     bool draggingParam;
     bool toolbarHidden;
     Bitmap frozen;                 // 冻结底图：第一条标注落下时锁住，之后屏幕新内容不再进来
@@ -579,11 +581,16 @@ class CaptureForm : Form
         paramTrack = Rectangle.Empty;
         paramValueRect = Rectangle.Empty;
         paramFontRect = Rectangle.Empty;
+        paramStyleRect = Rectangle.Empty;
+        paramHeadRect = Rectangle.Empty;
         if (!ParamVisible) return;
 
         const int h = 38, pad = 12;
         bool isText = tool == Tool.Text;
-        int w = pad + 30 + 112 + 34 + (isText ? 108 : 0) + pad;
+        bool showStyle = tool == Tool.Rect || tool == Tool.Ellipse || tool == Tool.Arrow || tool == Tool.Pen;
+        bool showHead = tool == Tool.Arrow;
+        int w = pad + 30 + 112 + 34 + (isText ? 108 : 0)
+                + (showStyle ? 86 : 0) + (showHead ? 130 : 0) + pad;
         int y = toolbarRect.Bottom + 6;
         if (y + h > Height - 6) y = Math.Max(6, toolbarRect.Top - h - 6);
         int x = Math.Max(8, Math.Min(toolbarRect.X + (toolbarRect.Width - w) / 2, Width - w - 8));
@@ -595,6 +602,8 @@ class CaptureForm : Form
         paramValueRect = new Rectangle(cx, y + h / 2 - 9, 30, 18);
         cx += 34;
         if (isText) paramFontRect = new Rectangle(cx, y + h / 2 - 11, 100, 22);
+        if (showStyle) { paramStyleRect = new Rectangle(cx, y + h / 2 - 11, 80, 22); cx += 86; }
+        if (showHead) paramHeadRect = new Rectangle(cx, y + h / 2 - 11, 124, 22);
     }
 
     string ParamLabel => tool == Tool.Mosaic ? "颗粒" : "粗细";
@@ -614,6 +623,9 @@ class CaptureForm : Form
         int idx = ParamTarget();
         if (idx < 0) return;
         var a = anns[idx];
+        if (a.Kind == Tool.Arrow) arrowHead = a.ArrowHead;
+        if (a.Kind == Tool.Rect || a.Kind == Tool.Ellipse || a.Kind == Tool.Arrow || a.Kind == Tool.Pen)
+            lineStyle = a.LineStyle;
         switch (tool)
         {
             case Tool.Mosaic: mosaicGrain = Math.Max(4, a.Width); break;
@@ -638,6 +650,46 @@ class CaptureForm : Form
             else anns[idx].Width = v;
         }
         Invalidate();
+    }
+
+    void ApplyLineStyle(LineStyle v)
+    {
+        lineStyle = v;
+        int idx = ParamTarget();
+        if (idx >= 0) anns[idx].LineStyle = v;
+        Invalidate();
+    }
+
+    void ApplyArrowHead(ArrowHead v)
+    {
+        arrowHead = v;
+        int idx = ParamTarget();
+        if (idx >= 0 && anns[idx].Kind == Tool.Arrow) anns[idx].ArrowHead = v;
+        Invalidate();
+    }
+
+    /// <summary>参数条里的小分段按钮</summary>
+    void DrawSeg(Graphics g, Rectangle r, string[] labels, int active, Font font)
+    {
+        using (var pth = Round(new RectangleF(r.X, r.Y, r.Width, r.Height), 6f))
+        using (var bg = new SolidBrush(Color.FromArgb(26, 255, 255, 255)))
+            g.FillPath(bg, pth);
+        int segW = r.Width / labels.Length;
+        using var onBrush = new SolidBrush(Accent);
+        using var onText = new SolidBrush(Color.White);
+        using var offText = new SolidBrush(Color.FromArgb(200, 255, 255, 255));
+        for (int i = 0; i < labels.Length; i++)
+        {
+            var sr = new Rectangle(r.X + i * segW, r.Y, segW, r.Height);
+            if (i == active)
+            {
+                using var pth = Round(new RectangleF(sr.X + 1, sr.Y + 1, sr.Width - 2, sr.Height - 2), 5f);
+                g.FillPath(onBrush, pth);
+            }
+            var size = g.MeasureString(labels[i], font);
+            g.DrawString(labels[i], font, i == active ? onText : offText,
+                sr.X + (sr.Width - size.Width) / 2f, sr.Y + (sr.Height - size.Height) / 2f);
+        }
     }
 
     void ApplyFont(string family)
@@ -722,6 +774,12 @@ class CaptureForm : Form
         string val = tool == Tool.Text ? ((int)fontSize).ToString() : ParamValue.ToString();
         var vs = g.MeasureString(val, valueFont);
         g.DrawString(val, valueFont, bright, paramValueRect.Right - vs.Width, paramRect.Y + (paramRect.Height - vs.Height) / 2f);
+
+        using var segFont = new Font("Microsoft YaHei UI", 10.5f);
+        if (!paramStyleRect.IsEmpty)
+            DrawSeg(g, paramStyleRect, new[] { "实线", "虚线" }, (int)lineStyle, segFont);
+        if (!paramHeadRect.IsEmpty)
+            DrawSeg(g, paramHeadRect, new[] { "右", "左", "双", "无" }, (int)arrowHead, segFont);
 
         if (!paramFontRect.IsEmpty)
         {
@@ -1158,6 +1216,17 @@ class CaptureForm : Form
         if (!paramRect.IsEmpty && paramRect.Contains(p))
         {
             if (!paramFontRect.IsEmpty && paramFontRect.Contains(p)) { ShowFontMenu(p); return; }
+            if (!paramStyleRect.IsEmpty && paramStyleRect.Contains(p))
+            {
+                ApplyLineStyle(p.X < paramStyleRect.X + paramStyleRect.Width / 2 ? LineStyle.Solid : LineStyle.Dashed);
+                return;
+            }
+            if (!paramHeadRect.IsEmpty && paramHeadRect.Contains(p))
+            {
+                int seg = Math.Max(0, Math.Min(3, (p.X - paramHeadRect.X) / Math.Max(1, paramHeadRect.Width / 4)));
+                ApplyArrowHead((ArrowHead)seg);
+                return;
+            }
             draggingParam = true;
             ParamFromX(p.X);
             Cursor = Cursors.Hand;
@@ -1236,7 +1305,9 @@ class CaptureForm : Form
                 Start = p,
                 End = p,
                 Color = Renderer.Palette[colorIndex],
-                Width = tool == Tool.Mosaic ? mosaicGrain : lineWidth
+                Width = tool == Tool.Mosaic ? mosaicGrain : lineWidth,
+                LineStyle = lineStyle,
+                ArrowHead = arrowHead
             };
             drafting.Points.Add(p);
             annotating = true;
