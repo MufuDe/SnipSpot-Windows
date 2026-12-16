@@ -278,7 +278,7 @@ class TrayContext : ApplicationContext
             catch (Exception ex) { CrashLog.Report("打开自检", ex, true); }
         }));
         Add("about", "其它", Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.13.12\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.13.13\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         Add("quit", "其它", Item("退出", "", (s, e) => Quit()), true);
     }

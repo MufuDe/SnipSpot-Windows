@@ -12,7 +12,7 @@ class SettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(470, 668);
+        ClientSize = new Size(470, 712);
         Font = new Font("Microsoft YaHei UI", 9f);
         BackColor = DarkUi.WinBg;
 
@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.13.12 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.13.13 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -200,7 +200,7 @@ class SettingsForm : Form
         {
             Text = "录制",
             Location = new Point(20, 472),
-            Size = new Size(430, 108)
+            Size = new Size(430, 152)
         };
         var cbMic = new CheckBox
         {
@@ -231,12 +231,75 @@ class SettingsForm : Form
         };
         cbCd.CheckedChanged += (s2, e2) => { Config.RecordCountdown = cbCd.Checked; Config.Save(); };
         recBox.Controls.Add(cbCd);
+
+        // 保存位置：默认 视频\SnipSpot，可以改成任意目录
+        var lblDir = new Label
+        {
+            Text = "",
+            Location = new Point(14, 80),
+            Size = new Size(300, 20),
+            AutoEllipsis = true
+        };
+        var btnPickDir = new Button
+        {
+            Text = "更改…",
+            Location = new Point(320, 78),
+            Size = new Size(56, 24)
+        };
+        var btnDirDefault = new Button
+        {
+            Text = "默认",
+            Location = new Point(380, 78),
+            Size = new Size(42, 24)
+        };
+        Action refreshDir = () =>
+        {
+            var custom = (Config.RecordDir ?? "").Trim();
+            lblDir.Text = "保存到：" + (custom.Length > 0 ? custom : Recorder.DefaultVideosDir + "（默认）");
+            btnDirDefault.Enabled = custom.Length > 0;
+        };
+        btnPickDir.Click += (s2, e2) =>
+        {
+            using var dlg = new FolderBrowserDialog
+            {
+                Description = "选择录屏保存到哪个文件夹",
+                UseDescriptionForTitle = true,
+                SelectedPath = Recorder.VideosDir,
+                ShowNewFolderButton = true
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            Config.RecordDir = dlg.SelectedPath;
+            Config.Save();
+            refreshDir();
+        };
+        btnDirDefault.Click += (s2, e2) =>
+        {
+            Config.RecordDir = "";
+            Config.Save();
+            refreshDir();
+        };
+        var btnOpenDir = new Button
+        {
+            Text = "打开",
+            Location = new Point(14, 108),
+            Size = new Size(56, 24)
+        };
+        btnOpenDir.Click += (s2, e2) =>
+        {
+            try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Recorder.VideosDir + "\"") { UseShellExecute = true }); }
+            catch (Exception) { }
+        };
+        refreshDir();
+        recBox.Controls.Add(lblDir);
+        recBox.Controls.Add(btnPickDir);
+        recBox.Controls.Add(btnDirDefault);
+        recBox.Controls.Add(btnOpenDir);
         Controls.Add(recBox);
 
         var btnFolder = new Button
         {
             Text = "打开历史文件夹",
-            Location = new Point(20, 598),
+            Location = new Point(20, 640),
             Size = new Size(140, 30)
         };
         btnFolder.Click += (s, e) =>
@@ -249,7 +312,7 @@ class SettingsForm : Form
         var btnMenu = new Button
         {
             Text = "菜单显示…",
-            Location = new Point(172, 598),
+            Location = new Point(172, 640),
             Size = new Size(110, 30)
         };
         btnMenu.Click += (s, e) => { using var f = new MenuSettingsForm(); f.ShowDialog(this); };
@@ -258,7 +321,7 @@ class SettingsForm : Form
         var btnClose = new Button
         {
             Text = "关闭",
-            Location = new Point(370, 598),
+            Location = new Point(370, 640),
             Size = new Size(80, 30),
             DialogResult = DialogResult.OK
         };

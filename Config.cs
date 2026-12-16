@@ -41,6 +41,8 @@ static class Config
     public static bool RecordCountdown { get; set; } = true;
     /// <summary>截屏工具栏的缩放（1.0 = 原始大小，0.75–1.5）</summary>
     public static float ToolbarScale { get; set; } = 1f;
+    /// <summary>录屏保存目录（空 = 默认 视频\SnipSpot）</summary>
+    public static string RecordDir { get; set; } = "";
     /// <summary>截屏前等待秒数（0 = 立即）</summary>
     public static int CaptureDelay { get; set; } = 0;
     /// <summary>上次框选的区域（屏幕绝对坐标），用于「捕获上次区域」</summary>
@@ -85,6 +87,7 @@ static class Config
                     case "recordMic": RecordMic = kv[1].Trim() == "1"; break;
                     case "recordSystem": RecordSystem = kv[1].Trim() == "1"; break;
                     case "recordCountdown": RecordCountdown = kv[1].Trim() == "1"; break;
+                    case "recordDir": RecordDir = kv[1].Trim(); break;
                     case "captureDelay":
                         if (int.TryParse(kv[1].Trim(), out var dd) && dd >= 0) CaptureDelay = dd;
                         break;
@@ -138,7 +141,8 @@ static class Config
                 "captureDelay=" + CaptureDelay,
                 "recordMic=" + (RecordMic ? "1" : "0"),
                 "recordSystem=" + (RecordSystem ? "1" : "0"),
-                "recordCountdown=" + (RecordCountdown ? "1" : "0")
+                "recordCountdown=" + (RecordCountdown ? "1" : "0"),
+                "recordDir=" + RecordDir
             };
             if (LastRegion.Width > 0 && LastRegion.Height > 0)
                 lines.Add("lastRegion=" + LastRegion.X + "," + LastRegion.Y + "," + LastRegion.Width + "," + LastRegion.Height);

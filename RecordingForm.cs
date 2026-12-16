@@ -199,7 +199,15 @@ class RecordingForm : Form
             BeginInvoke(new Action(() =>
             {
                 Close();
-                MessageBox.Show("录制失败：" + message, "SnipSpot 录制", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                // 拆成"结论 / 细节"两段：message 里可能带 · MP4：… · AVI：… 两行
+                string head = "录制没能启动。";
+                string detail = message ?? "";
+                int cut = detail.IndexOf("：", StringComparison.Ordinal);
+                if (detail.StartsWith("两种编码", StringComparison.Ordinal) || detail.Contains("0x8007"))
+                    head = "这台机器上的视频编码器没能启动 —— 下面是两个编码器各自的原因。";
+                else if (detail.Length > 0 && cut > 0 && cut < 24)
+                    head = detail.Substring(0, cut) + "。";
+                RecordFailForm.Show(head, detail);
             }));
         }
         catch (Exception) { }
