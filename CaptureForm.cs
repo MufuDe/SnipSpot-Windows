@@ -1668,12 +1668,17 @@ class CaptureForm : Form
                 hoverRect = Rectangle.Empty;
                 selecting = false;
                 SaveLastRegion();
+                // 录制/OCR 这类「框完直接交出去」的调用方不能被这两个开关截走
+                bool directHandoff = OnCommit != null;
                 bool saveOnce = OneShotSave;
                 OneShotSave = false;
-                if (saveOnce) { DoSave(); return; }
-                bool autoCopyPick = Config.DirectCopy || OneShotCopy;
-                OneShotCopy = false;
-                if (autoCopyPick) { DoCopy(); return; }
+                if (!directHandoff)
+                {
+                    if (saveOnce) { DoSave(); return; }
+                    bool autoCopyPick = Config.DirectCopy || OneShotCopy;
+                    OneShotCopy = false;
+                    if (autoCopyPick) { DoCopy(); return; }
+                }
                 NavigateToEditing();
                 return;
             }
@@ -1691,12 +1696,16 @@ class CaptureForm : Form
             }
             selecting = false;
             SaveLastRegion();
+            bool directHandoff = OnCommit != null;
             bool saveOnce2 = OneShotSave;
             OneShotSave = false;
-            if (saveOnce2) { DoSave(); return; }
-            bool autoCopy = Config.DirectCopy || OneShotCopy;
-            OneShotCopy = false;
-            if (autoCopy) { DoCopy(); return; }
+            if (!directHandoff)
+            {
+                if (saveOnce2) { DoSave(); return; }
+                bool autoCopy = Config.DirectCopy || OneShotCopy;
+                OneShotCopy = false;
+                if (autoCopy) { DoCopy(); return; }
+            }
             NavigateToEditing();
             return;
         }

@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using System.Text;
 using Windows.Graphics.Imaging;
@@ -17,10 +18,16 @@ static class OcrTool
         if (CaptureForm.Open.Count > 0) return;
         CaptureForm.PresetAbsolute = Rectangle.Empty;
         CaptureForm.OneShotCopy = false;
+        CaptureForm.OneShotSave = false;
         CaptureForm.Toast = null;
         CaptureForm.OnCommit = (bmp, region) =>
         {
-            Run(bmp);
+            try { Run(bmp); }
+            catch (Exception ex)
+            {
+                MessageBox.Show("识别窗打不开：" + ex.Message, "SnipSpot OCR",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         };
         CaptureForm.BeginOnAllScreens();
     }

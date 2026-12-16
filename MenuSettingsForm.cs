@@ -60,6 +60,8 @@ sealed class MenuSettingsForm : Form
             Size = new Size(80, 30),
             DialogResult = DialogResult.OK
         };
+        // 托盘里是 Show() 打开的，DialogResult 不会关窗
+        btnClose.Click += (s, e) => Close();
         Controls.Add(btnClose);
         AcceptButton = btnClose;
         CancelButton = btnClose;

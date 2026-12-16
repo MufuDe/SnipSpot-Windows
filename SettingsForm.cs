@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.12.0 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.12.1 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -229,6 +229,8 @@ class SettingsForm : Form
             Size = new Size(80, 30),
             DialogResult = DialogResult.OK
         };
+        // 这个窗是 Show() 打开的（不是 ShowDialog），DialogResult 不会自己关窗，得显式 Close
+        btnClose.Click += (s, e) => Close();
         Controls.Add(btnClose);
         AcceptButton = btnClose;
     }
