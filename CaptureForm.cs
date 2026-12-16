@@ -34,6 +34,7 @@ class CaptureForm : Form
     int colorIndex = 0;
     int lineWidth = 3;               // 矩形 / 椭圆 / 箭头 / 画笔的线宽
     int mosaicGrain = 14;            // 马赛克颗粒（每个块的边长）
+    int hlWidth = 18;                // 高亮（马克笔）粗细
     int fontSize = 18;               // 文字字号
     string fontName = "";            // 文字字体，空串 = 默认（微软雅黑）
     Annotation drafting;
@@ -526,7 +527,7 @@ class CaptureForm : Form
     {
         toolbarItems.Clear();
         const int h = 44, btn = 32, gap = 4, dot = 18, colorCount = 6;
-        int width = 12 + 7 * (btn + gap) + 8 + colorCount * 20 + 6 + 6 * (btn + gap) + 12;
+        int width = 12 + 8 * (btn + gap) + 8 + colorCount * 20 + 6 + 6 * (btn + gap) + 12;
         int y;
         if (sel.Bottom + h + 12 < Height - 10) y = sel.Bottom + 12;
         else y = Math.Max(10, sel.Top - h - 12);
@@ -535,7 +536,7 @@ class CaptureForm : Form
 
         int cursor = x + 12;
         int by = y + (h - btn) / 2;
-        for (int i = 0; i < 7; i++)
+        for (int i = 0; i < 8; i++)
         {
             toolbarItems.Add((new Rectangle(cursor, by, btn, btn), i));
             cursor += btn + gap;
@@ -570,12 +571,13 @@ class CaptureForm : Form
 
     bool ParamVisible => !toolbarHidden && !selecting && tool != Tool.Number && toolbarRect.Width > 0;
 
-    int ParamMin => tool switch { Tool.Mosaic => 4, Tool.Text => 10, _ => 1 };
-    int ParamMax => tool switch { Tool.Mosaic => 48, Tool.Text => 72, _ => 20 };
+    int ParamMin => tool switch { Tool.Mosaic => 4, Tool.Text => 10, Tool.Highlight => 4, _ => 1 };
+    int ParamMax => tool switch { Tool.Mosaic => 48, Tool.Text => 72, Tool.Highlight => 60, _ => 20 };
     int ParamValue => tool switch
     {
         Tool.Mosaic => mosaicGrain,
         Tool.Text => Math.Max(10, fontSize),
+        Tool.Highlight => hlWidth,
         _ => lineWidth
     };
 
@@ -591,7 +593,8 @@ class CaptureForm : Form
 
         const int h = 38, pad = 12;
         bool isText = tool == Tool.Text;
-        bool showStyle = tool == Tool.Rect || tool == Tool.Ellipse || tool == Tool.Arrow || tool == Tool.Pen;
+        bool showStyle = tool == Tool.Rect || tool == Tool.Ellipse || tool == Tool.Arrow
+                         || tool == Tool.Pen || tool == Tool.Highlight;
         bool showHead = tool == Tool.Arrow;
         int w = pad + 30 + 112 + 34 + (isText ? 108 : 0)
                 + (showStyle ? 86 : 0) + (showHead ? 130 : 0) + pad;
@@ -610,7 +613,7 @@ class CaptureForm : Form
         if (showHead) paramHeadRect = new Rectangle(cx, y + h / 2 - 11, 124, 22);
     }
 
-    string ParamLabel => tool == Tool.Mosaic ? "颗粒" : "粗细";
+    string ParamLabel => tool == Tool.Mosaic ? "颗粒" : tool == Tool.Highlight ? "粗细" : "粗细";
 
     /// <summary>当前这一笔该改哪个标注：优先选中的那一层，其次最后一个同类标注</summary>
     int ParamTarget()
@@ -628,11 +631,13 @@ class CaptureForm : Form
         if (idx < 0) return;
         var a = anns[idx];
         if (a.Kind == Tool.Arrow) arrowHead = a.ArrowHead;
-        if (a.Kind == Tool.Rect || a.Kind == Tool.Ellipse || a.Kind == Tool.Arrow || a.Kind == Tool.Pen)
+        if (a.Kind == Tool.Rect || a.Kind == Tool.Ellipse || a.Kind == Tool.Arrow
+            || a.Kind == Tool.Pen || a.Kind == Tool.Highlight)
             lineStyle = a.LineStyle;
         switch (tool)
         {
             case Tool.Mosaic: mosaicGrain = Math.Max(4, a.Width); break;
+            case Tool.Highlight: hlWidth = Math.Max(4, a.Width); break;
             case Tool.Text: fontSize = Math.Max(10, a.FontSize > 0 ? a.FontSize : (int)(a.Width * 5.5f)); fontName = a.FontName ?? ""; break;
             default: lineWidth = Math.Max(1, a.Width); break;
         }
@@ -645,6 +650,7 @@ class CaptureForm : Form
         {
             case Tool.Mosaic: mosaicGrain = v; break;
             case Tool.Text: fontSize = v; break;
+            case Tool.Highlight: hlWidth = v; break;
             default: lineWidth = v; break;
         }
         int idx = ParamTarget();
@@ -877,7 +883,7 @@ class CaptureForm : Form
         }
     }
 
-    static readonly string[] ToolNames = { "矩形", "椭圆", "箭头", "画笔", "文字", "马赛克", "序号" };
+    static readonly string[] ToolNames = { "矩形", "椭圆", "箭头", "画笔", "文字", "马赛克", "序号", "高亮" };
 
     static string ActionName(int a) => a switch
     {
@@ -980,6 +986,7 @@ class CaptureForm : Form
             case Tool.Text: return a.Text.Length > 0 ? "文字：" + a.Text : "文字";
             case Tool.Mosaic: return "马赛克";
             case Tool.Number: return "序号 " + a.Number;
+            case Tool.Highlight: return "高亮";
             default: return "标注";
         }
     }
@@ -1178,6 +1185,14 @@ class CaptureForm : Form
                     for (int y = 0; y < 3; y++)
                         for (int x = 0; x < 3; x += 2)
                             g.FillRectangle(brush, r.Left + x * cell, r.Top + y * cell, cell - 1, cell - 1);
+                }
+                break;
+            case Tool.Highlight:
+                using (var band = new Pen(Color.FromArgb(150, color), Math.Max(5f, r.Height * 0.5f)))
+                {
+                    band.StartCap = LineCap.Round;
+                    band.EndCap = LineCap.Round;
+                    g.DrawLine(band, r.Left, r.Bottom - 3, r.Right, r.Top + 3);
                 }
                 break;
             case Tool.Number:
@@ -1387,7 +1402,9 @@ class CaptureForm : Form
                 Start = p,
                 End = p,
                 Color = Renderer.Palette[colorIndex],
-                Width = tool == Tool.Mosaic ? mosaicGrain : lineWidth,
+                Width = tool == Tool.Mosaic ? mosaicGrain
+                      : tool == Tool.Highlight ? hlWidth
+                      : lineWidth,
                 LineStyle = lineStyle,
                 ArrowHead = arrowHead
             };
@@ -1478,7 +1495,7 @@ class CaptureForm : Form
         if (annotating && drafting != null)
         {
             drafting.End = p;
-            if (drafting.Kind == Tool.Pen) drafting.Points.Add(p);
+            if (drafting.Kind == Tool.Pen || drafting.Kind == Tool.Highlight) drafting.Points.Add(p);
             Invalidate();
             return;
         }
@@ -2058,7 +2075,7 @@ class CaptureForm : Form
             e.SuppressKeyPress = true;
             return;
         }
-        if (!selecting && !toolbarHidden && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D7)
+        if (!selecting && !toolbarHidden && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D8)
         {
             tool = (Tool)(e.KeyCode - Keys.D1);
             Invalidate();
