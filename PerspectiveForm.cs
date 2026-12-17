@@ -478,7 +478,7 @@ class PerspectiveForm : Form
         var size = g.MeasureString(text, font);
         var r = new Rectangle(
             (Width - (int)size.Width - 24) / 2,
-            Height - (int)size.Height - 12 - 16,
+            16,
             (int)size.Width + 24,
             (int)size.Height + 12);
         using (var p = RoundRect(r, 8))
@@ -508,7 +508,7 @@ class PerspectiveForm : Form
     /// </summary>
     Rectangle PreviewBox()
     {
-        const int m = 30;
+        const int m = 20;   // 与 mac quadPanelRect 的边距一致
         var pv = previewSize.Width > 0 ? previewSize : PreviewTargetSize();
         // mac 的 quadPanelSize：图 + 左右各 10，上下各 10 加底部 18 的标题栏
         var size = new Size(pv.Width + 20, pv.Height + 20 + 18);
