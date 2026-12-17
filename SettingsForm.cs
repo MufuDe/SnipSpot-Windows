@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.13.36 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.13.37 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -159,6 +159,7 @@ class SettingsForm : Form
                 }
             }
             catch (Exception) { }
+            Config.ClearOriginals();
             Config.Recents.Clear();
             Config.Save();
             MessageBox.Show("已删除 " + n + " 张。", "SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information);

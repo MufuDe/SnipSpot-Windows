@@ -38,6 +38,17 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.37（2026-12-17）
+
+**「最近捕获」标出标注过的图；标注前先备份原图。**
+
+（排序和缩略图本来就是重新读文件的，这版没动。）
+
+- `RecentItem` 加 `Edited`，ini 存成 `recent=path|x|y|zoom|edited`；只认 4 段的旧记录照样能读（第 5 段缺省当 0）。`RecordRecent` 会保留原有的 `Edited`，关贴图重写记录不会把标记冲掉。
+- 菜单项标题前加 `✎`，一眼看到哪张改过。
+- `ApplyEdit` / `UndoEdit` 第一次写回时，先把原图拷到 `history\原始\`（只在第一次，从已标注记录贴回的会跳过，见 `SkipOriginalBackup()`），原图不会被标注版覆盖掉。
+- `ClearOriginals()` 接进「清空截屏历史」两处入口；`PruneOriginals()` 挂在 `Prune()` 末尾，删掉没有对应历史的备份。
+
 ### 0.13.36（2026-12-17）
 
 **① 贴图上的标注写回历史；② 保存对话框记住上次的目录。**
