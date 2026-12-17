@@ -38,6 +38,25 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.16（2026-12-17）
+
+**贴图按空格回编辑，改完原地换图，不再挪位。**
+
+以前 `EditThis()` 是「关掉旧窗 → `PinForm.Create(新图, pos, zoom)` 新建一个」。看着位置是传了 `pos`，实际上有三处会出岔子：
+
+1. 新窗构造里会跑 `FitToScreen()`，大图会被缩进一屏，回来看见的不是原来的大小；
+2. `Location = pos - Pad` 用的是新窗自己的 `Pad`（阴影开关可能变了），左上角会偏几个像素；
+3. 分组是建完窗再赋值，赋值那一刻如果当前组不是它所在组，会被当成"不在当前组"直接隐藏；取消编辑（Esc）时旧窗已经 `Close()` 了，贴图直接消失。
+
+改成**原地替换**（对齐 mac 的 `PinWindow.setImage`）：
+
+- 进编辑前只 `Hide()`，不动窗口对象；记住「图片左上角」这个锚点。
+- 回来时 `ApplyEdit(next)`：换 `img`、`zoom` 重新 clamp、`LayoutNow()`，然后 `Location = 锚点 - Pad`，`Show()` + `Activate()` + `BringToFront()`。**不重建窗口，所以分组、阴影、缩略图开关、窗口身份全都原样保留**。
+- 尺寸变了也只钉左上角，不重新居中、不重新 FitToScreen。
+- 取消（Esc）时 `CaptureForm.OnClosed` 会把原图回传，走同一条 `ApplyEdit`，贴图原地回来；以前那条路是直接消失。
+- 回写后弹一次缩放角标（`ZoomBadge`），让你确认还是原来的百分比。
+- `ApplyEdit` 里换下来的旧 `Bitmap` 会 `Dispose()`，长会话反复编辑不会漏内存。
+
 ### 0.13.15（2026-12-16）
 
 **自检从"告诉你哪里坏了"变成"顺手告诉你怎么修"。**

@@ -417,27 +417,68 @@ class PinForm : Form
         }
     }
 
-    /// <summary>空格：把这张贴图放回编辑状态（重新出标注工具栏），编辑完原地贴回</summary>
+    bool editingThis;
+
+    /// <summary>
+    /// 空格：把这张贴图放回编辑状态（重新出标注工具栏），改完**原地换图**回来。
+    /// 以前是"关掉旧窗 + 新建一个"，结果位置会跳、缩放会变、分组和阴影设置也有可能丢，
+    /// 用户改两笔回来发现图挪了位置，只能再拖一遍——所以改成直接把新图塞回这张窗。
+    /// </summary>
     void EditThis()
     {
-        var source = (Bitmap)img.Clone();
-        var pos = ImageTopLeft;
-        var rect = new Rectangle(pos.X, pos.Y, source.Width, source.Height);
-        var zoomNow = zoom;
-        var group = Group;
+        if (editingThis) return;
+        editingThis = true;
 
-        Hide();
+        var source = (Bitmap)img.Clone();
+        var pos = ImageTopLeft;          // 钉住"图片左上角"，回来就回这儿
+        var rect = new Rectangle(pos.X, pos.Y, source.Width, source.Height);
+
+        Hide();   // 编辑是全屏覆盖，不先藏起来会把自己也截进去
         CaptureForm.EditImage(source, rect, result =>
         {
+            editingThis = false;
             try
             {
-                if (result == null) return;
-                if (!IsDisposed) Close();
-                var pin = PinForm.Create(result, pos, zoomNow);
-                pin.Group = group;
+                if (result == null)   // 取消：原样退回来，别把贴图弄丢
+                {
+                    if (!IsDisposed)
+                    {
+                        Show();
+                        LayoutNow();
+                        Render();
+                        Activate();
+                    }
+                    return;
+                }
+                ApplyEdit(result);
             }
-            catch (Exception) { }
+            catch (Exception ex) { CrashLog.Report("贴图回写", ex, true); }
         });
+    }
+
+    /// <summary>
+    /// 把编辑后的图换回这张贴图：图片左上角原地不动，缩放 / 分组 / 阴影 / 缩略图开关全部保持。
+    /// 尺寸变了也不重新居中、不重新 FitToScreen —— 只把左上角钉住。这是"原地替换"的语义。
+    /// </summary>
+    void ApplyEdit(Bitmap next)
+    {
+        if (IsDisposed) { next.Dispose(); return; }
+
+        var anchor = ImageTopLeft;
+        var old = img;
+        img = next;
+
+        zoom = ClampZoom(zoom);
+        LayoutNow();
+        Location = new Point(anchor.X - Pad, anchor.Y - Pad);
+        Render();
+        Show();
+        Activate();
+        BringToFront();
+
+        if (old != null && !ReferenceEquals(old, next)) old.Dispose();
+        NotifyGroupsChanged();
+        ZoomBadge.Show(PercentNow, new Rectangle(ImageTopLeft, ImageSize));
     }
 
     void SetShadow(bool? value)
