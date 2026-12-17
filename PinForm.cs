@@ -56,6 +56,9 @@ class PinForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.Fuchsia;   // 分层窗口下不可见，只为了不闪白
         KeyPreview = true;
+        // 悬停给「手」表示这块能操作；拖动时换四向箭头（Windows 上"可拖动"的通用语言，
+        // 手掌光标在 Windows 反而少见）。和 mac 的 openHand/closedHand 语义对齐、形态随平台习惯。
+        Cursor = Cursors.Hand;
         Group = CurrentGroup;
         zoom = ClampZoom(zoom);
         FitToScreen();      // 比整块屏幕还大（比如多屏拼接图）时先等比缩进来，和 mac 一致
@@ -115,6 +118,12 @@ class PinForm : Form
     }
 
     bool tipShown;
+
+    /// <summary>只在真的变了才设，避免每次 MouseMove 都触发光标重设</summary>
+    void SetCursor(Cursor want)
+    {
+        if (!ReferenceEquals(Cursor, want)) Cursor = want;
+    }
 
     protected override void OnPaintBackground(PaintEventArgs e) { }
     protected override void OnPaint(PaintEventArgs e) { }
@@ -375,12 +384,14 @@ class PinForm : Form
     {
         base.OnMouseEnter(e);
         hovering = true;
+        SetCursor(dragging ? Cursors.SizeAll : Cursors.Hand);   // 进窗先纠一次，别等用户动鼠标
         Render();
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
+        if (!dragging) SetCursor(Cursors.Hand);
         hovering = false;
         Render();
     }
@@ -392,6 +403,7 @@ class PinForm : Form
         {
             dragging = true;
             dragFrom = Cursor.Position;
+            SetCursor(Cursors.SizeAll);
         }
         else if (e.Button == MouseButtons.Right)
         {
@@ -402,6 +414,9 @@ class PinForm : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        // 分层窗口下系统会时不时把光标重置成箭头（尤其是鼠标刚进窗、或跨屏换了 DPI），
+        // 所以每次移动都顺手纠一次，不指望一次设置能一直生效。
+        SetCursor(dragging ? Cursors.SizeAll : Cursors.Hand);
         if (dragging)
         {
             var now = Cursor.Position;
@@ -417,6 +432,7 @@ class PinForm : Form
         base.OnMouseUp(e);
         if (!dragging) return;
         dragging = false;
+        SetCursor(Cursors.Hand);
         KeepOnScreen();
     }
 

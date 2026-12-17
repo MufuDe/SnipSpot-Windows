@@ -38,6 +38,19 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.21（2026-12-17）
+
+**贴图的光标改掉「一直是箭头」。**
+
+- 悬停在贴图上：`Cursors.Hand`（一块能操作的东西）。
+- 按住左键拖动：`Cursors.SizeAll`（四向箭头）。
+- 松手：回 `Cursors.Hand`。
+
+形态上和 mac 的 `openHand`/`closedHand` 不完全一样，这是**刻意的**：Windows 上「能拖动」的通用语言是四向箭头，手掌光标在 Windows 界面里几乎见不到，硬套反而让人以为这块是超链接。语义对齐（悬停=可操作、拖动=正在拖），形态随平台习惯。
+
+- 分层窗口（`WS_EX_LAYERED` + 无边框）下系统会不时把光标重置成箭头，尤其是鼠标刚进窗、跨屏换 DPI 之后。所以不只设一次：构造时设、`OnMouseEnter` 设、每次 `OnMouseMove` 都纠一次，`OnMouseLeave` 时若没在拖动也纠正。
+- `SetCursor()` 里先比 `ReferenceEquals`，值一样就不设——不然每次 MouseMove 都触发一次 `Control.Cursor` 赋值，白折腾。
+
 ### 0.13.20（2026-12-17）
 
 **贴图拖出屏幕的拽回逻辑与 mac 对齐，并把落点公式验证到极端情况。**
