@@ -21,6 +21,7 @@ class PerspectiveForm : Form
     PointF dragWholeFrom;
     PointF[] dragWholeBase;
     Bitmap preview;
+    Size previewSize;               // 当前预览图的实际像素（面板尺寸由它推出来）
     readonly System.Windows.Forms.Timer previewTimer;
     bool dirty = true;
 
@@ -354,6 +355,12 @@ class PerspectiveForm : Form
         g.SmoothingMode = SmoothingMode.Default;
     }
 
+    static double Dist(PointF a, PointF b)
+    {
+        double dx = a.X - b.X, dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
     static double DistToRect(PointF p, Rectangle r)
     {
         double dx = Math.Max(Math.Max(r.Left - p.X, 0), p.X - r.Right);
@@ -367,8 +374,10 @@ class PerspectiveForm : Form
     /// </summary>
     Rectangle PreviewBox()
     {
-        const int pw = 340, ph = 240, m = 30;
-        var size = new Size(pw, ph + 26);
+        const int m = 30;
+        var pv = previewSize.Width > 0 ? previewSize : PreviewTargetSize();
+        // mac 的 quadPanelSize：图 + 左右各 10，上下各 10 加底部 18 的标题栏
+        var size = new Size(pv.Width + 20, pv.Height + 20 + 18);
         var cands = new[]
         {
             new Rectangle(Width - size.Width - m, m, size.Width, size.Height),
@@ -394,51 +403,64 @@ class PerspectiveForm : Form
 
     void DrawPreview(Graphics g)
     {
-        int pw = 340;
         var box = PreviewBox();
-        // 拖某个角、而那个角还压在面板里：面板变淡，别把角点盖死（角点本身画在面板上面）
+        // 拖某个角、而那个角还压在面板里：面板半透明，别把角点盖死
+        // 判据与 mac 一致：面板外扩 14，被「正在拖的那个角」（没在拖就是全部角）命中则淡出
         bool faded = false;
-        var watch = new List<PointF>();
-        if (dragIndex >= 0) watch.Add(quad[dragIndex]);
-        else watch.AddRange(quad);
-        foreach (var q in watch)
+        if (dragIndex >= 0)
+        {
+            var one = Rectangle.Inflate(box, 14, 14);
+            if (one.Contains(Point.Round(quad[dragIndex]))) faded = true;
+        }
+        else
         {
             var big = Rectangle.Inflate(box, 14, 14);
-            if (big.Contains((int)q.X, (int)q.Y)) faded = true;
+            foreach (var q in quad) if (big.Contains(Point.Round(q))) { faded = true; break; }
         }
-        using (var bg = new SolidBrush(Color.FromArgb(faded ? 70 : 235, 20, 20, 22)))
-            g.FillRectangle(bg, box);
-        using var font = new Font("Microsoft YaHei UI", 11f, GraphicsUnit.Pixel);
-        using var brush = new SolidBrush(Color.FromArgb(faded ? 110 : 200, 255, 255, 255));
-        g.DrawString("校正预览（实时）", font, brush, box.X + 10, box.Y + 6);
 
-        var area = new Rectangle(box.X + 8, box.Y + 24, pw - 16, box.Height - 26);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var card = RoundRect(box, 10))
+        {
+            using (var bg = new SolidBrush(Color.FromArgb(faded ? 66 : 184, 0, 0, 0)))
+                g.FillPath(bg, card);
+            using (var edge = new Pen(Color.FromArgb(faded ? 26 : 41, 255, 255, 255), 1f))
+                g.DrawPath(edge, card);
+        }
+        g.SmoothingMode = SmoothingMode.Default;
+
+        const int pad = 10, capH = 18;
         if (preview != null)
         {
-            float s = Math.Min((float)area.Width / preview.Width, (float)area.Height / preview.Height);
-            int w = Math.Max(1, (int)(preview.Width * s));
-            int h = Math.Max(1, (int)(preview.Height * s));
-            var dest = new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(preview, dest);
+            g.DrawImage(preview, new Rectangle(box.X + pad, box.Y + pad + capH, preview.Width, preview.Height));
         }
+
+        using var font = new Font("Consolas", 11f, GraphicsUnit.Pixel);
+        using var brush = new SolidBrush(Color.FromArgb(faded ? 140 : 230, 255, 255, 255));
+        // 标题在底部（mac 是 panel.minY + 4），带当前输出尺寸
+        g.DrawString("校正预览 · " + outSize.Width + " × " + outSize.Height, font, brush,
+                     box.X + pad, box.Bottom - capH + 2);
     }
 
-    static double Dist(PointF a, PointF b)
+    /// <summary>预览该渲染多大：mac 的 k = min(340/输出宽, 240/输出高, 1)，小图不放大</summary>
+    Size PreviewTargetSize()
     {
-        double dx = a.X - b.X, dy = a.Y - b.Y;
-        return Math.Sqrt(dx * dx + dy * dy);
+        const double boxW = 340, boxH = 240;
+        double k = Math.Min(Math.Min(boxW / Math.Max(1, outSize.Width), boxH / Math.Max(1, outSize.Height)), 1);
+        return new Size(
+            Math.Max(16, (int)Math.Round(outSize.Width * k)),
+            Math.Max(16, (int)Math.Round(outSize.Height * k)));
     }
 
     void RenderPreview()
     {
         try
         {
-            var size = outSize;
-            int w = Math.Min(size.Width, 900);
-            int h = Math.Max(2, (int)(size.Height * (double)w / size.Width));
-            preview?.Dispose();
-            preview = Warp.Rectify(shot, quad, new Size(w, h));
+            var target = PreviewTargetSize();
+            var old = preview;
+            preview = Warp.Rectify(shot, quad, target);
+            previewSize = target;
+            old?.Dispose();
         }
         catch (Exception) { }
         Invalidate();
