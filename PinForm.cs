@@ -38,6 +38,8 @@ class PinForm : Form
     public string HistoryPath;
     /// <summary>画面上被标注过没有（有就把画面写回历史文件）</summary>
     bool edited;
+    /// <summary>这张图的原图备份做过了没有（从已标注的记录贴回来的直接当已备份，别再备一份标注版）</summary>
+    bool originalBackedUp;
 
     public static PinForm Create(Bitmap bmp, Point screenPos, float zoom = 1f)
     {
@@ -562,12 +564,22 @@ class PinForm : Form
     /// 把改过的画面写回这张贴图对应的历史文件：不然关掉之后「最近捕获」贴回来是没标注的原图。
     /// 写的是 PNG，和截屏历史同一格式、同一文件名，不新增文件。
     /// </summary>
+    /// <summary>这张图的历史文件已经是标注版：标注时别再备份原图</summary>
+    public void SkipOriginalBackup() => originalBackedUp = true;
+
     void PersistEdited()
     {
         if (string.IsNullOrEmpty(HistoryPath)) return;
         try
         {
+            // 第一次动笔：先把没改过的文件留一份，之后想找回原图才有得找
+            if (!originalBackedUp)
+            {
+                Config.BackupOriginal(HistoryPath);
+                originalBackedUp = true;
+            }
             img.Save(HistoryPath, ImageFormat.Png);
+            Config.MarkRecentEdited(HistoryPath);
             CrashLog.Note("贴图回写历史 · " + Path.GetFileName(HistoryPath));
         }
         catch (Exception ex) { CrashLog.Report("贴图回写历史", ex, true); }

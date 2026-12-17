@@ -8,6 +8,8 @@ class RecentItem
     public int X;
     public int Y;
     public float Zoom = 1f;
+    /// <summary>这张图在贴图上被标注过（「最近捕获」里标 ✎，也用来判断要不要备份原图）</summary>
+    public bool Edited;
 }
 
 /// <summary>设置与历史目录（%APPDATA%\SnipSpot）</summary>
@@ -125,10 +127,14 @@ static class Config
                     case "recent":
                     {
                         var p = kv[1].Trim().Split('|');
-                        if (p.Length == 4 && int.TryParse(p[1], out var x) && int.TryParse(p[2], out var y)
+                        if (p.Length >= 4 && int.TryParse(p[1], out var x) && int.TryParse(p[2], out var y)
                             && float.TryParse(p[3], System.Globalization.NumberStyles.Float,
                                               System.Globalization.CultureInfo.InvariantCulture, out var z))
-                            Recents.Add(new RecentItem { Path = p[0], X = x, Y = y, Zoom = z });
+                            Recents.Add(new RecentItem
+                            {
+                                Path = p[0], X = x, Y = y, Zoom = z,
+                                Edited = p.Length >= 5 && p[4].Trim() == "1"
+                            });
                         break;
                     }
                     case "toolbarScale":
@@ -178,7 +184,8 @@ static class Config
                 lines.Add("lastRegion=" + LastRegion.X + "," + LastRegion.Y + "," + LastRegion.Width + "," + LastRegion.Height);
             foreach (var r in Recents.TakeLast(40))
                 lines.Add("recent=" + r.Path + "|" + r.X + "|" + r.Y + "|" +
-                          r.Zoom.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                          r.Zoom.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" +
+                          (r.Edited ? "1" : "0"));
             File.WriteAllLines(FilePath, lines, Encoding.UTF8);
         }
         catch (Exception) { }
@@ -214,16 +221,82 @@ static class Config
             }
         }
         catch (Exception) { }
+        PruneOriginals();
     }
 
     /// <summary>记一条「最近捕获」，同一路径只留最新一条</summary>
     public static void RecordRecent(string path, int x, int y, float zoom)
     {
         if (string.IsNullOrEmpty(path)) return;
+        var wasEdited = Recents.FirstOrDefault(
+            r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase))?.Edited ?? false;
         Recents.RemoveAll(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
-        Recents.Add(new RecentItem { Path = path, X = x, Y = y, Zoom = zoom });
+        Recents.Add(new RecentItem { Path = path, X = x, Y = y, Zoom = zoom, Edited = wasEdited });
         while (Recents.Count > 40) Recents.RemoveAt(0);
         Save();
+    }
+
+    /// <summary>把某张图标成「已标注」（找不到就不管）</summary>
+    public static void MarkRecentEdited(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        var hit = Recents.FirstOrDefault(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (hit == null || hit.Edited) return;
+        hit.Edited = true;
+        Save();
+    }
+
+    /// <summary>贴图标注前的原图备份目录（不进截屏历史，也不参与裁剪）</summary>
+    public static string OriginalsDir =>
+        Path.Combine(HistoryDir, "原始");
+
+    /// <summary>第一次标注时把没改过的文件留一份；已有备份或原图不存在就跳过</summary>
+    public static bool BackupOriginal(string path)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+            Directory.CreateDirectory(OriginalsDir);
+            var dst = Path.Combine(OriginalsDir, Path.GetFileName(path));
+            if (File.Exists(dst)) return true;
+            File.Copy(path, dst);
+            CrashLog.Note("原图已备份 · " + Path.GetFileName(path));
+            return true;
+        }
+        catch (Exception ex) { CrashLog.Report("原图备份", ex, true); return false; }
+    }
+
+    /// <summary>清空原图备份（历史被清空时一起清）</summary>
+    public static int ClearOriginals()
+    {
+        int n = 0;
+        try
+        {
+            if (!Directory.Exists(OriginalsDir)) return 0;
+            foreach (var f in new DirectoryInfo(OriginalsDir).GetFiles("*.png"))
+            {
+                try { f.Delete(); n++; } catch (Exception) { }
+            }
+        }
+        catch (Exception) { }
+        return n;
+    }
+
+    /// <summary>清掉没有对应历史文件的原图备份</summary>
+    public static void PruneOriginals()
+    {
+        try
+        {
+            if (!Directory.Exists(OriginalsDir)) return;
+            foreach (var f in new DirectoryInfo(OriginalsDir).GetFiles("*.png"))
+            {
+                if (!File.Exists(Path.Combine(HistoryDir, f.Name)))
+                {
+                    try { f.Delete(); } catch (Exception) { }
+                }
+            }
+        }
+        catch (Exception) { }
     }
 
     /// <summary>最近 N 条（新的在前），只保留文件还在的</summary>
