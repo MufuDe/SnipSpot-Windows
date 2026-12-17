@@ -230,6 +230,38 @@ static class OcrText
     /// <summary>宽字符（中日韩），用来判断中英交界</summary>
     static bool IsWide(char c) => c > 0x2E80;
 
+    const string SentenceEnd = "。！？!?…．.";
+    const string Trailing = "」』”’）)】》〉";
+
+    /// <summary>这段文字是不是刚说完一句（跳过 ” 」 ） 之类的收尾符号）</summary>
+    static bool EndsSentence(string text)
+    {
+        for (int i = text.Length - 1; i >= 0; i--)
+        {
+            char c = text[i];
+            if (Trailing.IndexOf(c) >= 0 || c == ' ') continue;
+            return SentenceEnd.IndexOf(c) >= 0;
+        }
+        return false;
+    }
+
+    /// <summary>行首是列表标记（- • · 1. 1、 (1) ①…）：这种行本来就该各占一行</summary>
+    static bool StartsListItem(string line)
+    {
+        if (line.Length == 0) return false;
+        char first = line[0];
+        if ("-•·*●○▪".IndexOf(first) >= 0) return true;
+        if (first >= '\u2460' && first <= '\u2473') return true;   // ①②③…
+        int i = 0;
+        if (first == '(' || first == '（') i = 1;
+        int ds = i;
+        while (i < line.Length && line[i] >= '0' && line[i] <= '9') i++;
+        int digits = i - ds;
+        if (digits == 0 || digits > 3) return false;
+        if (i >= line.Length) return false;
+        return ".、)）．".IndexOf(line[i]) >= 0;
+    }
+
     /// <summary>keep=true 原样按行；false 时中文直接拼、西文之间补空格、空行当段落分隔</summary>
     public static string Join(IList<string> lines, bool keep)
     {
@@ -247,6 +279,12 @@ static class OcrText
             if (sb.Length == 0 || sb[sb.Length - 1] == '\n')
             {
                 sb.Append(line);
+                continue;
+            }
+            // 上一行把话说完（句末标点），或这一行本身是列表项：断行
+            if (EndsSentence(sb.ToString()) || StartsListItem(line))
+            {
+                sb.Append('\n').Append(line);
                 continue;
             }
             char a = sb[sb.Length - 1], b = line[0];
