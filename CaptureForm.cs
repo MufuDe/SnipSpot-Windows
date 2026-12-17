@@ -559,10 +559,25 @@ class CaptureForm : Form
     {
         if (textBox != null) CommitText();
         if (drafting != null) { drafting = null; annotating = false; }
+        bool willHide = !toolbarHidden;
         if (toolbarHidden) LayoutToolbar();          // 展开：底图照旧锁着
         else LockFrozen();                            // 收起时补一次（标注可能是在工具栏可见时画的）
         toolbarHidden = !toolbarHidden;
         Invalidate();
+
+        // 收起时给一句反馈：按空格是想「先看看图」，得知道标注没丢、底图已经定住。
+        // 文案与 mac 1.11.11 逐字一致（CollapseHint 里写着）。
+        if (willHide)
+        {
+            try { TipChip.Show(CollapseHint(), sel, 2600); } catch (Exception) { }
+        }
+    }
+
+    /// <summary>空格收起操作栏时那句话。抽出来与 mac 的 collapseMessage() 对齐，也便于核对。</summary>
+    string CollapseHint()
+    {
+        if (anns.Count == 0) return "已收起操作栏 · 拖动可重新框选";
+        return "已保留 " + anns.Count + " 笔标注 · 底图已定住 · 空格继续编辑";
     }
 
     /// <summary>把当前选区画面（不含标注）锁成底图</summary>
@@ -2263,6 +2278,15 @@ class CaptureForm : Form
         // 隐藏操作栏 = 只读拖动态：编辑类按键全部不响应（只留 Esc 与复制/保存/贴图）
         if (toolbarHidden && !selecting)
         {
+            // 收着也能撤销，不然按了没反应像坏了；顺手展开，让用户看见撤销了什么
+            if (e.Control && e.KeyCode == Keys.Z)
+            {
+                ToggleToolbar();
+                if (e.Shift) Redo(); else Undo();
+                e.SuppressKeyPress = true;
+                return;
+            }
+            if (e.Control && e.KeyCode == Keys.Y) { ToggleToolbar(); Redo(); e.SuppressKeyPress = true; return; }
             if (e.Control && e.KeyCode == Keys.C) { DoCopy(); return; }
             if (e.Control && e.KeyCode == Keys.S) { DoSave(); return; }
             if (e.Control && e.KeyCode == Keys.T) { DoPin(); return; }
