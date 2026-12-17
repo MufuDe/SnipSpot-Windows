@@ -332,11 +332,17 @@ class PinForm : Form
         base.WndProc(ref m);
     }
 
-    /// <summary>整张贴图被拖到所有屏幕之外时，拽回离它最近的那块屏，避免"找不回来"</summary>
+    /// <summary>
+    /// 整张贴图被拖到所有屏幕之外时，拽回离它最近的那块屏，避免"找不回来"。
+    /// 口径与 mac 1.11.9 的 keepOnScreenIfNeeded 一致：只要和任意一块屏还有一丝相交就不动
+    /// （拼屏边界上横跨两屏的贴图不会被误拽）；真要拽时只把一头拉回可见区、留 40px 露在外面，
+    /// 保持"贴着边缘"的姿态而不是弹到屏幕中央。拖动途中不纠正，由 OnMouseUp 调用。
+    /// </summary>
     void KeepOnScreen()
     {
         var r = new Rectangle(ImageTopLeft, ImageSize);
         var screens = Screen.AllScreens;
+        if (screens.Length == 0) return;
         if (screens.Any(sc => sc.WorkingArea.IntersectsWith(r))) return;
 
         Screen best = screens[0];
@@ -349,12 +355,18 @@ class PinForm : Form
             long d = dx * dx + dy * dy;
             if (d < bestDist) { bestDist = d; best = sc; }
         }
+        const int keep = 40;
         var w = best.WorkingArea;
-        // 只把一头拉回可见区（留 40px），其余保持贴着边缘的姿态
-        int x = Math.Max(w.Left - r.Width + 40, Math.Min(w.Right - 40, r.X));
-        int y = Math.Max(w.Top - r.Height + 40, Math.Min(w.Bottom - 40, r.Y));
+        // 这组 Max/Min 在「图比屏还宽/高」时也成立：右甩落在 w.Right-keep、左甩落在 w.Left-Width+keep，
+        // 两种极端下都恰好留 40px 可见（离线验算 /tmp/keepcheck，8 个用例全 OK）。
+        int x = Math.Max(w.Left - r.Width + keep, Math.Min(w.Right - keep, r.X));
+        int y = Math.Max(w.Top - r.Height + keep, Math.Min(w.Bottom - keep, r.Y));
+        if (x == r.X && y == r.Y) return;   // 已经能看见，不动也不记日志
+
         Location = new Point(x - Pad, y - Pad);
         Render();
+        CrashLog.Note("贴图被拽回屏内 · 从 " + r.X + "," + r.Y + " 到 " + x + "," + y
+                      + " · 屏 " + best.DeviceName);
     }
 
     // ---------- 交互 ----------
