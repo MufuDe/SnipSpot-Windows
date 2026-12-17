@@ -185,16 +185,95 @@ class PerspectiveForm : Form
     /// </summary>
     void DefaultQuad()
     {
-        if (TryHoverWindow(out var r))
-        {
-            SetQuadFromRect(r);
-            return;
-        }
+        var list = BuildPresets();
+        SetQuadFromRect(list.Count > 0 ? list[0].rect : InsetQuadRect());
+    }
+
+    /// <summary>居中内缩 18% / 16% 的默认框</summary>
+    Rectangle InsetQuadRect()
+    {
         float w = Width, h = Height;
-        quad[0] = new PointF(w * 0.18f, h * 0.16f);
-        quad[1] = new PointF(w * 0.82f, h * 0.16f);
-        quad[2] = new PointF(w * 0.82f, h * 0.84f);
-        quad[3] = new PointF(w * 0.18f, h * 0.84f);
+        return Rectangle.Round(new RectangleF(w * 0.18f, h * 0.16f, w * 0.64f, h * 0.68f));
+    }
+
+    /// <summary>
+    /// 空格循环的三个候选框：光标下的窗口 → 光标所在屏幕 → 居中默认框。
+    /// 无效的（太空、太小、重复）自动跳过，所以列表长度 1–3。
+    /// </summary>
+    List<(Rectangle rect, string name)> BuildPresets()
+    {
+        var list = new List<(Rectangle, string)>();
+        if (TryHoverWindow(out var win)) list.Add((win, "光标下的窗口"));
+
+        try
+        {
+            var sc = Screen.FromPoint(Cursor.Position).Bounds;
+            var r = new Rectangle(sc.X - virtualBounds.Left, sc.Y - virtualBounds.Top, sc.Width, sc.Height);
+            r.Intersect(new Rectangle(0, 0, Width, Height));
+            if (r.Width > 40 && r.Height > 40 && (list.Count == 0 || list[0].Item1 != r))
+                list.Add((r, "光标所在屏幕"));
+        }
+        catch (Exception) { }
+
+        var inset = InsetQuadRect();
+        if (list.Count == 0 || list[list.Count - 1].Item1 != inset)
+            list.Add((inset, "居中默认框"));
+        return list;
+    }
+
+    Rectangle QuadBounds()
+    {
+        float l = quad.Min(p => p.X), t = quad.Min(p => p.Y);
+        float r = quad.Max(p => p.X), b = quad.Max(p => p.Y);
+        return Rectangle.Round(new RectangleF(l, t, Math.Max(1, r - l), Math.Max(1, b - t)));
+    }
+
+    /// <summary>
+    /// 空格换候选框。当前四点相对自己外接框的比例不变地搬到新框上——
+    /// 已经拖过的微调（比如某个角往里收了 20px）会按比例保留，不会被抹平。
+    /// </summary>
+    void CyclePreset(int dir)
+    {
+        var list = BuildPresets();
+        if (list.Count == 0) return;
+
+        var cur = QuadBounds();
+        int nearest = 0;
+        double best = double.MaxValue;
+        for (int i = 0; i < list.Count; i++)
+        {
+            var r = list[i].rect;
+            double d = Math.Abs(r.X - cur.X) + Math.Abs(r.Y - cur.Y)
+                     + Math.Abs(r.Width - cur.Width) + Math.Abs(r.Height - cur.Height);
+            if (d < best) { best = d; nearest = i; }
+        }
+        int idx = ((nearest + dir) % list.Count + list.Count) % list.Count;
+        var target = list[idx].rect;
+
+        // 归一化基准：如果现在还基本贴着某个候选（总和差 < 80px），就用那个候选当基准，
+        // 这样「整体往里收了 10%」这种微调也会按比例带过去；否则退回四点自己的外接框。
+        var baseRect = best < 80 ? list[nearest].rect : cur;
+        if (baseRect.Width > 1 && baseRect.Height > 1)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                double u = (quad[i].X - baseRect.Left) / (double)baseRect.Width;
+                double v = (quad[i].Y - baseRect.Top) / (double)baseRect.Height;
+                float nx = (float)(target.Left + u * target.Width);
+                float ny = (float)(target.Top + v * target.Height);
+                quad[i] = new PointF(
+                    Math.Clamp(nx, 0, Width),
+                    Math.Clamp(ny, 0, Height));
+            }
+        }
+        else SetQuadFromRect(target);
+
+        SizeFollowQuad();
+        RepaintNow();
+
+        var abs = new Rectangle(target.X + virtualBounds.Left, target.Y + virtualBounds.Top,
+                                target.Width, target.Height);
+        TipChip.Show($"候选框 {idx + 1}/{list.Count} · {list[idx].name}", abs, 1500);
     }
 
     void SetQuadFromRect(Rectangle r)
@@ -395,7 +474,7 @@ class PerspectiveForm : Form
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using var font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
-        const string text = "拖角点对准四角 · 拖边中点整边平移 · 拖内部整体移动 · Tab/1-4 换点 · 方向键微调 · R 重选 · ⏎ 校正 · Esc 退出";
+        const string text = "拖角点对准四角 · 拖边中点整边平移 · 拖内部整体移动 · Tab/1-4 换点 · 方向键微调 · 空格换候选框 · R 重选 · ⏎ 校正 · Esc 退出";
         var size = g.MeasureString(text, font);
         var r = new Rectangle(
             (Width - (int)size.Width - 24) / 2,
@@ -670,6 +749,15 @@ class PerspectiveForm : Form
 
         // 正在宽高框里打字：除了 Enter/Esc（由输入框自己收尾），别让方向键、数字键跑去挪角点
         if (ActiveControl is TextBox) return;
+
+        // 空格换候选框（Shift+空格反向）：光标窗口 → 所在屏幕 → 居中默认框
+        if (e.KeyCode == Keys.Space)
+        {
+            CyclePreset(e.Shift ? -1 : 1);
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            return;
+        }
 
         // Tab 换角点（mac 同款；不换控件焦点）
         if (e.KeyCode == Keys.Tab)
