@@ -60,6 +60,14 @@ class PinForm : Form
         zoom = ClampZoom(zoom);
         FitToScreen();      // 比整块屏幕还大（比如多屏拼接图）时先等比缩进来，和 mac 一致
         LayoutNow();
+        try
+        {
+            CrashLog.Note("贴图建立 · 图片 " + img.Width + "×" + img.Height
+                          + " · 初始缩放 " + (int)Math.Round(zoom * 100) + "%"
+                          + " · 显示 " + ImageSize.Width + "×" + ImageSize.Height
+                          + " · 落在 " + pos.X + "," + pos.Y);
+        }
+        catch (Exception) { }
         Location = new Point(pos.X - Pad, pos.Y - Pad);
         All.Add(this);
         NotifyGroupsChanged();
@@ -156,9 +164,13 @@ class PinForm : Form
     string miniKey;
     bool hovering;      // 有鼠标在上面才画缩略图：贴图铺满屏幕时它也会盖住内容，别一直挡着
 
+    /// <summary>
+    /// 缩略图缓存。key 里必须带上原图尺寸——缓存以前只按「面板最大宽高」做 key，
+    /// 贴图回写成更大的图之后 key 没变，缩略图还是旧那张，框选范围也就跟着错。
+    /// </summary>
     Bitmap MiniThumb(int maxW, int maxH)
     {
-        string key = maxW + "x" + maxH;
+        string key = maxW + "x" + maxH + "@" + img.Width + "x" + img.Height;
         if (mini != null && miniKey == key) return mini;
         mini?.Dispose();
         double k = Math.Min((double)maxW / img.Width, (double)maxH / img.Height);
@@ -257,6 +269,30 @@ class PinForm : Form
     /// <summary>当前显示为原图像素的百分之几（mac 角标同一口径：显示宽度 / 图片像素宽）</summary>
     int PercentNow => (int)Math.Round(zoom * 100);
 
+    /// <summary>
+    /// 尺寸/位置变了之后的统一收尾：重排 → 把锚点摆回去 → 重绘（缩略图跟着重算）→ 刷角标。
+    /// 以前回写、撤销、滚轮、FitToScreen 四处各写一遍，刷新时机不一样，
+    /// 出现过「角标写着 100% 但图已经缩到 60%」这种对不上账的情况，现在只有这一个入口。
+    /// </summary>
+    /// <param name="anchor">要钉住的图片左上角屏幕坐标</param>
+    /// <param name="reason">写进日志的原因，真机上用来对账</param>
+    void AfterGeometryChange(Point anchor, string reason)
+    {
+        LayoutNow();
+        Location = new Point(anchor.X - Pad, anchor.Y - Pad);
+        Render();
+        ZoomBadge.Show(PercentNow, new Rectangle(ImageTopLeft, ImageSize));
+
+        var after = ImageTopLeft;
+        double shownVsPx = img.Width > 0 ? ImageSize.Width / (double)img.Width : 0;
+        CrashLog.Note("贴图几何变化 · " + reason
+                      + " · 锚点 " + anchor.X + "," + anchor.Y + " → " + after.X + "," + after.Y
+                      + "（" + (after == anchor ? "不变" : "被移动") + "）"
+                      + " · 缩放 " + PercentNow + "%（实测宽度比 " + Math.Round(shownVsPx * 100)
+                      + "%）· 图片 " + img.Width + "×" + img.Height
+                      + " · 显示 " + ImageSize.Width + "×" + ImageSize.Height);
+    }
+
     /// <summary>在图片外侧画一圈渐变阴影（下偏移一点，像被光照着）</summary>
     static void DrawShadow(Graphics g, Rectangle rect)
     {
@@ -286,6 +322,7 @@ class PinForm : Form
     {
         if (m.Msg == WM_DPICHANGED)
         {
+            // 换屏只钉左上角重排；不动角标（跨屏时角标会闪）
             var anchor = ImageTopLeft;
             LayoutNow();
             Location = new Point(anchor.X - Pad, anchor.Y - Pad);
@@ -388,14 +425,12 @@ class PinForm : Form
         var relY = (cursor.Y - topLeft.Y) / (float)Math.Max(1, size.Height);
 
         zoom = ClampZoom(zoom * (e.Delta > 0 ? 1.1f : 0.9f));
-        LayoutNow();
 
-        var next = ImageSize;
-        // 让鼠标下的那个点保持不动
-        Location = new Point((int)(cursor.X - relX * next.Width) - Pad,
-                             (int)(cursor.Y - relY * next.Height) - Pad);
-        Render();
-        ZoomBadge.Show(PercentNow, new Rectangle(ImageTopLeft, ImageSize));
+        // 让鼠标下的那个点保持不动：先算出新图的左上角，再交给统一收尾
+        var nextSize = new Size(Math.Max(8, (int)(img.Width * zoom)), Math.Max(8, (int)(img.Height * zoom)));
+        var nextTopLeft = new Point((int)(cursor.X - relX * nextSize.Width),
+                                    (int)(cursor.Y - relY * nextSize.Height));
+        AfterGeometryChange(nextTopLeft, "滚轮缩放");
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -474,9 +509,7 @@ class PinForm : Form
         img = next;
 
         zoom = ClampZoom(zoom);
-        LayoutNow();
-        Location = new Point(anchor.X - Pad, anchor.Y - Pad);
-        Render();
+        AfterGeometryChange(anchor, "编辑回写");
         Show();
         Activate();
         BringToFront();
@@ -488,14 +521,7 @@ class PinForm : Form
             else old.Dispose();
         }
 
-        // 回写后左上角必须原地不动——写进日志，真机上能直接看到这句
-        var after = ImageTopLeft;
-        CrashLog.Note("贴图回写：锚点 " + anchor.X + "," + anchor.Y + " → " + after.X + "," + after.Y
-                      + "（" + (after == anchor ? "左上角固定" : "左上角被移动了") + "）"
-                      + " 尺寸 " + next.Width + "×" + next.Height);
-
         NotifyGroupsChanged();
-        ZoomBadge.Show(PercentNow, new Rectangle(ImageTopLeft, ImageSize));
     }
 
     /// <summary>
@@ -519,15 +545,11 @@ class PinForm : Form
         img = swapped;
         // 不 Dispose：两张图现在都在手上（img / undoImg），下次回写时才回收更早的那张
 
-        var anchor = ImageTopLeft;
         zoom = ClampZoom(zoom);
-        LayoutNow();
-        Location = new Point(anchor.X - Pad, anchor.Y - Pad);
-        Render();
+        AfterGeometryChange(ImageTopLeft, "撤销编辑");
         Show();
         Activate();
         BringToFront();
-        ZoomBadge.Show(PercentNow, new Rectangle(ImageTopLeft, ImageSize));
 
         try
         {
