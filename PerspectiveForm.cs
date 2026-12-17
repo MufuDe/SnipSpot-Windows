@@ -52,6 +52,7 @@ class PerspectiveForm : Form
         BackColor = Color.Black;
 
         DefaultQuad();
+        selected = 0;                   // 与 mac 一致：进来就选中第一个角点（紫）
         outSize = NaturalSize();
 
         wBox = MakeSizeBox();
@@ -133,7 +134,7 @@ class PerspectiveForm : Form
     void ResetQuad()
     {
         DefaultQuad();
-        selected = -1;
+        selected = 0;                   // mac 的 resetQuadPoints 也是把活跃角点复位到第一个
         hoverIndex = -1;
         hoverEdge = -1;
         SizeFollowQuad();
@@ -243,33 +244,51 @@ class PerspectiveForm : Form
         // 预览面板先画：四个角的把手永远盖在它上面，不会被缩略图吃掉
         DrawPreview(g);
 
-        for (int i = 0; i < 4; i++)
+        // 角点手柄：观感按 mac 1.11.11 —— 选中紫实心 / 未选中白实心，统一一圈黑 0.35，
+        // 数字画在圆内居中（选中白字、未选中黑字），角点名字单独画在圆右侧
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var numFont = new Font("Consolas", 10f, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (var nameFont = new Font("Microsoft YaHei UI", 10f, GraphicsUnit.Pixel))
         {
-            var p = quad[i];
-            bool hot = i == selected || (i == hoverIndex && dragIndex < 0);
-            float r = hot ? 9f : 7f;
-            using (var fill = new SolidBrush(Color.FromArgb(hot ? 240 : 160, 90, 255)))
-                g.FillEllipse(fill, p.X - r, p.Y - r, r * 2, r * 2);
-            using (var ring = new Pen(Color.White, hot ? 2.6f : 2f))
-                g.DrawEllipse(ring, p.X - r, p.Y - r, r * 2, r * 2);
-            if (hot)
-                using (var halo = new Pen(Color.FromArgb(90, 90, 255), 1.2f))
-                    g.DrawEllipse(halo, p.X - r - 5, p.Y - r - 5, (r + 5) * 2, (r + 5) * 2);
-            using var font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
-            using var brush = new SolidBrush(Color.White);
-            g.DrawString((i + 1) + " " + Labels[i], font, brush, p.X + 12, p.Y - 9);
-        }
+            for (int i = 0; i < 4; i++)
+            {
+                var p = quad[i];
+                bool hot = i == selected || (i == hoverIndex && dragIndex < 0);
+                float r = hot ? 9f : 7f;
 
-        // 四条边的中点：拖它整条边平移（角点单独拖只是转一个角，整边挪更常用）
-        for (int i = 0; i < 4; i++)
-        {
-            var m = EdgeMid(i);
-            bool hot = i == dragEdge || (i == hoverEdge && dragEdge < 0);
-            using (var f = new SolidBrush(Color.FromArgb(hot ? 235 : 150, 255, 255, 255)))
-                g.FillRectangle(f, m.X - 4, m.Y - 4, 8, 8);
-            using (var p2 = new Pen(Color.FromArgb(hot ? 255 : 190, 90, 255), hot ? 2f : 1.3f))
-                g.DrawRectangle(p2, m.X - 4, m.Y - 4, 8, 8);
+                using (var fill = new SolidBrush(hot ? Accent : Color.White))
+                    g.FillEllipse(fill, p.X - r, p.Y - r, r * 2, r * 2);
+                using (var ring = new Pen(Color.FromArgb(90, 0, 0, 0), 1f))
+                    g.DrawEllipse(ring, p.X - r, p.Y - r, r * 2, r * 2);
+
+                var num = (i + 1).ToString();
+                var nsize = g.MeasureString(num, numFont);
+                using (var nb = new SolidBrush(hot ? Color.White : Color.Black))
+                    g.DrawString(num, numFont, nb, p.X - nsize.Width / 2f, p.Y - nsize.Height / 2f);
+
+                var name = Labels[i];
+                var lsize = g.MeasureString(name, nameFont);
+                using (var lb = new SolidBrush(Color.FromArgb(230, 255, 255, 255)))
+                    g.DrawString(name, nameFont, lb, p.X + r + 4, p.Y - lsize.Height / 2f);
+            }
+
+            // 四条边的中点：拖它整条边平移（角点单独拖只是转一个角，整边挪更常用）
+            // Windows 独有；做成与角点同一套语言：半透明白圆角小块 + 黑 0.35 细边，悬停变实
+            for (int i = 0; i < 4; i++)
+            {
+                var m = EdgeMid(i);
+                bool hot = i == dragEdge || (i == hoverEdge && dragEdge < 0);
+                var box = new RectangleF(m.X - 4.5f, m.Y - 4.5f, 9f, 9f);
+                using (var path = RoundRect(Rectangle.Round(box), 2))
+                {
+                    using (var f = new SolidBrush(Color.FromArgb(hot ? 235 : 150, 255, 255, 255)))
+                        g.FillPath(f, path);
+                    using (var p2 = new Pen(Color.FromArgb(90, 0, 0, 0), 1f))
+                        g.DrawPath(p2, path);
+                }
+            }
         }
+        g.SmoothingMode = SmoothingMode.Default;
 
         DrawBar(g);
         DrawHint(g);
