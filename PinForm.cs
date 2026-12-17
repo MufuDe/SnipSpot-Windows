@@ -564,6 +564,34 @@ class PinForm : Form
     /// 把改过的画面写回这张贴图对应的历史文件：不然关掉之后「最近捕获」贴回来是没标注的原图。
     /// 写的是 PNG，和截屏历史同一格式、同一文件名，不新增文件。
     /// </summary>
+    /// <summary>
+    /// 「用原图替换这条历史」之后刷新画面：从历史文件重新读图，左上角钉住，
+    /// 并把 edited / 撤销槽清干净 —— 这张图现在没有标注了。
+    /// </summary>
+    public void ReloadFromHistory()
+    {
+        if (IsDisposed || string.IsNullOrEmpty(HistoryPath) || !File.Exists(HistoryPath)) return;
+        try
+        {
+            Bitmap next;
+            using (var fs = new FileStream(HistoryPath, FileMode.Open, FileAccess.Read))
+                next = new Bitmap(fs);
+            var anchor = ImageTopLeft;
+            var old = img;
+            img = next;
+            zoom = ClampZoom(zoom);
+            AfterGeometryChange(anchor, "用原图替换");
+            if (old != null && !ReferenceEquals(old, next)) old.Dispose();
+            undoImg?.Dispose();
+            undoImg = null;
+            edited = false;
+            originalBackedUp = true;   // 已经没有备份了，别再触发备份
+            Invalidate();
+            NotifyGroupsChanged();
+        }
+        catch (Exception ex) { CrashLog.Report("用原图替换", ex, true); }
+    }
+
     /// <summary>这张图的历史文件已经是标注版：标注时别再备份原图</summary>
     public void SkipOriginalBackup() => originalBackedUp = true;
 

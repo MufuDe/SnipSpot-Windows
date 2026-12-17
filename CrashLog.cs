@@ -137,7 +137,7 @@ static class CrashLog
 /// <summary>关于框、设置页、崩溃日志共用的一处版本号</summary>
 static class AppInfo
 {
-    public const string Version = "0.13.38";
+    public const string Version = "0.13.39";
     public const string Author = "MufuDe";
     public const string Repo = "github.com/MufuDe/SnipSpot";
 }
