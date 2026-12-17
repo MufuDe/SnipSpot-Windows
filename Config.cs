@@ -43,6 +43,8 @@ static class Config
     public static float ToolbarScale { get; set; } = 1f;
     /// <summary>录屏保存目录（空 = 默认 视频\SnipSpot）</summary>
     public static string RecordDir { get; set; } = "";
+    /// <summary>OCR 结果窗上次的位置和大小（空 = 居中）</summary>
+    public static Rectangle OcrPanelRect { get; set; } = Rectangle.Empty;
     /// <summary>OCR 识别完是否自动写进剪贴板（默认开）</summary>
     public static bool OcrAutoCopy { get; set; } = true;
     /// <summary>OCR 结果是否保留原来的换行（false = 按行接成段落）</summary>
@@ -90,6 +92,15 @@ static class Config
                         break;
                     case "ocrKeepLineBreaks": OcrKeepLineBreaks = kv[1].Trim() == "1"; break;
                     case "ocrAutoCopy": OcrAutoCopy = kv[1].Trim() == "1"; break;
+                    case "ocrPanelRect":
+                    {
+                        var p4 = kv[1].Trim().Split(',');
+                        if (p4.Length == 4 && int.TryParse(p4[0], out var px) && int.TryParse(p4[1], out var py)
+                            && int.TryParse(p4[2], out var pw) && int.TryParse(p4[3], out var ph)
+                            && pw >= 360 && ph >= 260)
+                            OcrPanelRect = new Rectangle(px, py, pw, ph);
+                        break;
+                    }
                     case "recordMic": RecordMic = kv[1].Trim() == "1"; break;
                     case "recordSystem": RecordSystem = kv[1].Trim() == "1"; break;
                     case "recordCountdown": RecordCountdown = kv[1].Trim() == "1"; break;
@@ -147,6 +158,9 @@ static class Config
                 "captureDelay=" + CaptureDelay,
                 "ocrKeepLineBreaks=" + (OcrKeepLineBreaks ? "1" : "0"),
                 "ocrAutoCopy=" + (OcrAutoCopy ? "1" : "0"),
+                OcrPanelRect.Width > 0
+                    ? "ocrPanelRect=" + OcrPanelRect.X + "," + OcrPanelRect.Y + "," + OcrPanelRect.Width + "," + OcrPanelRect.Height
+                    : "ocrPanelRect=",
                 "recordMic=" + (RecordMic ? "1" : "0"),
                 "recordSystem=" + (RecordSystem ? "1" : "0"),
                 "recordCountdown=" + (RecordCountdown ? "1" : "0"),

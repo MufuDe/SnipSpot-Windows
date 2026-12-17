@@ -312,6 +312,7 @@ class OcrResultForm : Form
         Text = "SnipSpot 识别结果";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(600, 420);
+        MinimumSize = new Size(520, 340);
         Font = new Font("Microsoft YaHei UI", 9f);
         TopMost = true;
 
@@ -320,7 +321,8 @@ class OcrResultForm : Form
             Location = new Point(14, 12),
             AutoSize = true,
             Text = "正在识别…",
-            ForeColor = Color.DimGray
+            ForeColor = Color.DimGray,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left
         };
         Controls.Add(status);
 
@@ -332,7 +334,9 @@ class OcrResultForm : Form
             ScrollBars = ScrollBars.Vertical,
             WordWrap = true,
             Font = new Font("Microsoft YaHei UI", 10.5f),
-            BackColor = Color.White
+            BackColor = Color.White,
+            // 窗口能拉大，内容框跟着长
+            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
         };
         Controls.Add(box);
 
@@ -341,7 +345,8 @@ class OcrResultForm : Form
             Text = "保留换行",
             Location = new Point(14, 381),
             Size = new Size(100, 24),
-            Checked = Config.OcrKeepLineBreaks
+            Checked = Config.OcrKeepLineBreaks,
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left
         };
         keep.CheckedChanged += (s, e) =>
         {
@@ -356,7 +361,8 @@ class OcrResultForm : Form
             Text = "自动复制",
             Location = new Point(120, 381),
             Size = new Size(100, 24),
-            Checked = Config.OcrAutoCopy
+            Checked = Config.OcrAutoCopy,
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left
         };
         autoCopy.CheckedChanged += (s, e) =>
         {
@@ -370,7 +376,8 @@ class OcrResultForm : Form
         {
             Text = "重选区域",
             Location = new Point(226, 376),
-            Size = new Size(90, 30)
+            Size = new Size(90, 30),
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left
         };
         retry.Click += (s, e) =>
         {
@@ -387,7 +394,8 @@ class OcrResultForm : Form
         {
             Text = "复制全文",
             Location = new Point(340, 376),
-            Size = new Size(100, 30)
+            Size = new Size(100, 30),
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Right
         };
         copy.Click += (s, e) => CopyAll();
         Controls.Add(copy);
@@ -397,12 +405,30 @@ class OcrResultForm : Form
             Text = "关闭",
             Location = new Point(450, 376),
             Size = new Size(100, 30),
-            DialogResult = DialogResult.OK
+            DialogResult = DialogResult.OK,
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Right
         };
         close.Click += (s, e) => Close();
         Controls.Add(close);
         AcceptButton = close;
         KeyPreview = true;
+
+        // 位置和大小记住上次的（越界或太小就回落居中）
+        var saved = Config.OcrPanelRect;
+        if (saved.Width >= 360 && saved.Height >= 260 &&
+            Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(saved)))
+        {
+            StartPosition = FormStartPosition.Manual;
+            Bounds = saved;
+        }
+        FormClosed += (s2, e2) =>
+        {
+            if (WindowState != FormWindowState.Minimized)
+            {
+                Config.OcrPanelRect = Bounds;
+                Config.Save();
+            }
+        };
         KeyDown += (s, e) =>
         {
             if (e.KeyCode == Keys.Escape) Close();
