@@ -385,8 +385,17 @@ class PerspectiveForm : Form
 
                 var name = Labels[i];
                 var lsize = g.MeasureString(name, nameFont);
-                using (var lb = new SolidBrush(Color.FromArgb(230, 255, 255, 255)))
-                    g.DrawString(name, nameFont, lb, p.X + r + 4, p.Y - lsize.Height / 2f);
+                float lx = p.X + r + 4, ly = p.Y - lsize.Height / 2f;
+                // 白字压在浅色截图上读不出来：先四向 1px 描一圈黑边（与 mac 1.11.14 同口径）
+                using (var edge = new SolidBrush(Color.FromArgb(166, 0, 0, 0)))
+                {
+                    g.DrawString(name, nameFont, edge, lx + 1, ly);
+                    g.DrawString(name, nameFont, edge, lx - 1, ly);
+                    g.DrawString(name, nameFont, edge, lx, ly + 1);
+                    g.DrawString(name, nameFont, edge, lx, ly - 1);
+                }
+                using (var lb = new SolidBrush(Color.FromArgb(242, 255, 255, 255)))
+                    g.DrawString(name, nameFont, lb, lx, ly);
             }
 
             // 四条边的中点：拖它整条边平移（角点单独拖只是转一个角，整边挪更常用）

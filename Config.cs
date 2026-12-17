@@ -43,6 +43,8 @@ static class Config
     public static float ToolbarScale { get; set; } = 1f;
     /// <summary>录屏保存目录（空 = 默认 视频\SnipSpot）</summary>
     public static string RecordDir { get; set; } = "";
+    /// <summary>OCR 结果是否保留原来的换行（false = 按行接成段落）</summary>
+    public static bool OcrKeepLineBreaks { get; set; } = true;
     /// <summary>截屏前等待秒数（0 = 立即）</summary>
     public static int CaptureDelay { get; set; } = 0;
     /// <summary>上次框选的区域（屏幕绝对坐标），用于「捕获上次区域」</summary>
@@ -84,6 +86,7 @@ static class Config
                             if (t.Length > 0) MenuHidden.Add(t);
                         }
                         break;
+                    case "ocrKeepLineBreaks": OcrKeepLineBreaks = kv[1].Trim() == "1"; break;
                     case "recordMic": RecordMic = kv[1].Trim() == "1"; break;
                     case "recordSystem": RecordSystem = kv[1].Trim() == "1"; break;
                     case "recordCountdown": RecordCountdown = kv[1].Trim() == "1"; break;
@@ -139,6 +142,7 @@ static class Config
                 "historyMax=" + HistoryMax,
                 "toolbarScale=" + (int)Math.Round(ToolbarScale * 100),
                 "captureDelay=" + CaptureDelay,
+                "ocrKeepLineBreaks=" + (OcrKeepLineBreaks ? "1" : "0"),
                 "recordMic=" + (RecordMic ? "1" : "0"),
                 "recordSystem=" + (RecordSystem ? "1" : "0"),
                 "recordCountdown=" + (RecordCountdown ? "1" : "0"),
