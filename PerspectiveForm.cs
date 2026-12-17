@@ -178,14 +178,50 @@ class PerspectiveForm : Form
 
     static readonly string[] Labels = { "左上", "右上", "右下", "左下" };
 
-    /// <summary>默认四点：居中内缩 18% / 16%</summary>
+    /// <summary>
+    /// 默认四点。优先套住「光标下那个窗口」（与 mac 的 defaultQuadPoints 一致：
+    /// hoverRect 宽高都 > 40 就用它），否则退回居中内缩 18% / 16%。
+    /// 光标下是桌面/全屏窗口时不用它——那样四点会正好压在屏幕边角，反而更难抓。
+    /// </summary>
     void DefaultQuad()
     {
+        if (TryHoverWindow(out var r))
+        {
+            SetQuadFromRect(r);
+            return;
+        }
         float w = Width, h = Height;
         quad[0] = new PointF(w * 0.18f, h * 0.16f);
         quad[1] = new PointF(w * 0.82f, h * 0.16f);
         quad[2] = new PointF(w * 0.82f, h * 0.84f);
         quad[3] = new PointF(w * 0.18f, h * 0.84f);
+    }
+
+    void SetQuadFromRect(Rectangle r)
+    {
+        quad[0] = new PointF(r.Left, r.Top);
+        quad[1] = new PointF(r.Right, r.Top);
+        quad[2] = new PointF(r.Right, r.Bottom);
+        quad[3] = new PointF(r.Left, r.Bottom);
+    }
+
+    /// <summary>光标下窗口的矩形（换成窗体本地坐标）；不合适就返回 false</summary>
+    bool TryHoverWindow(out Rectangle local)
+    {
+        local = Rectangle.Empty;
+        try
+        {
+            var win = Native.WindowRectAt(Cursor.Position);
+            if (win.IsEmpty) return false;
+            var r = new Rectangle(win.X - virtualBounds.Left, win.Y - virtualBounds.Top, win.Width, win.Height);
+            r.Intersect(new Rectangle(0, 0, Width, Height));
+            if (r.Width <= 40 || r.Height <= 40) return false;
+            // 桌面或最大化到整屏的那一层：套上去等于没套，四点还会贴死在屏幕边角
+            if (r.Left <= 0 && r.Top <= 0 && r.Right >= Width - 1 && r.Bottom >= Height - 1) return false;
+            local = r;
+            return true;
+        }
+        catch (Exception) { return false; }
     }
 
     PointF EdgeMid(int i)
