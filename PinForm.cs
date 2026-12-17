@@ -34,6 +34,8 @@ class PinForm : Form
     /// <summary>一层撤销：上一次编辑前的画面。Ctrl+Z 在两次之间来回切，不堆多层历史。</summary>
     Bitmap undoImg;
     public bool CanUndoEdit => undoImg != null;
+    /// <summary>这张贴图对应截屏历史里的哪个文件；有它就把「位置+缩放」记回「最近捕获」</summary>
+    public string HistoryPath;
 
     public static PinForm Create(Bitmap bmp, Point screenPos, float zoom = 1f)
     {
@@ -663,6 +665,12 @@ class PinForm : Form
 
     protected override void OnClosed(EventArgs e)
     {
+        // 关掉之前把「贴在哪、缩放多少」记到历史里，下次「最近捕获」原样贴回（和 mac 的 PinRecords 同一套语义）
+        if (!string.IsNullOrEmpty(HistoryPath))
+        {
+            try { Config.RecordRecent(HistoryPath, Location.X + Pad, Location.Y + Pad, zoom); }
+            catch (Exception) { }
+        }
         mini?.Dispose();
         mini = null;
         undoImg?.Dispose();

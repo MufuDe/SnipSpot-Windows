@@ -2439,7 +2439,8 @@ class CaptureForm : Form
         SaveLastRegion();
         var pos = new Point(virtualRect.Left + sel.Left, virtualRect.Top + sel.Top);
         Config.RecordRecent(path, pos.X, pos.Y, 1f);
-        PinForm.Create(bmp, pos);
+        var pin = PinForm.Create(bmp, pos);
+        pin.HistoryPath = path;   // 关贴图时把拖动/缩放后的现场写回这条记录
         CloseAll();
     }
 
