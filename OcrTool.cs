@@ -311,7 +311,7 @@ class OcrResultForm : Form
     {
         Text = "SnipSpot 识别结果";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(520, 420);
+        ClientSize = new Size(600, 420);
         Font = new Font("Microsoft YaHei UI", 9f);
         TopMost = true;
 
@@ -327,7 +327,7 @@ class OcrResultForm : Form
         box = new TextBox
         {
             Location = new Point(14, 36),
-            Size = new Size(492, 330),
+            Size = new Size(572, 330),
             Multiline = true,
             ScrollBars = ScrollBars.Vertical,
             WordWrap = true,
@@ -340,7 +340,7 @@ class OcrResultForm : Form
         {
             Text = "保留换行",
             Location = new Point(14, 381),
-            Size = new Size(110, 24),
+            Size = new Size(100, 24),
             Checked = Config.OcrKeepLineBreaks
         };
         keep.CheckedChanged += (s, e) =>
@@ -354,8 +354,8 @@ class OcrResultForm : Form
         autoCopy = new CheckBox
         {
             Text = "自动复制",
-            Location = new Point(132, 381),
-            Size = new Size(110, 24),
+            Location = new Point(120, 381),
+            Size = new Size(100, 24),
             Checked = Config.OcrAutoCopy
         };
         autoCopy.CheckedChanged += (s, e) =>
@@ -365,11 +365,29 @@ class OcrResultForm : Form
         };
         Controls.Add(autoCopy);
 
+        // 错框了不用关掉重来：收掉窗口直接回到框选
+        var retry = new Button
+        {
+            Text = "重选区域",
+            Location = new Point(226, 376),
+            Size = new Size(90, 30)
+        };
+        retry.Click += (s, e) =>
+        {
+            Close();
+            BeginInvoke(new Action(() =>
+            {
+                try { OcrTool.Start(); }
+                catch (Exception ex) { CrashLog.Report("OCR 重选", ex, true); }
+            }));
+        };
+        Controls.Add(retry);
+
         copy = new Button
         {
             Text = "复制全文",
-            Location = new Point(250, 376),
-            Size = new Size(110, 30)
+            Location = new Point(340, 376),
+            Size = new Size(100, 30)
         };
         copy.Click += (s, e) => CopyAll();
         Controls.Add(copy);
@@ -377,8 +395,8 @@ class OcrResultForm : Form
         var close = new Button
         {
             Text = "关闭",
-            Location = new Point(396, 376),
-            Size = new Size(110, 30),
+            Location = new Point(450, 376),
+            Size = new Size(100, 30),
             DialogResult = DialogResult.OK
         };
         close.Click += (s, e) => Close();
