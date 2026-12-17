@@ -102,6 +102,14 @@ static class Diagnostic
         full.AppendLine("【设置】（只列与行为相关的项，不含最近文件路径）");
         full.Append(ConfigSummary());
         full.AppendLine();
+
+        // 行为日志尾：贴图几何变化（0.13.17/0.13.18 写的带「锚点 / 缩放 / 实测宽度比」的那种）
+        // 和报错都在同一个文件里，报「图挪了 / 角标没刷」时这几行最有用。
+        // 段名和 mac 的【最近行为日志】逐字一致，两边包放在一起能直接对着看。
+        full.AppendLine("【最近行为日志】（crash.log 末 20 行，含贴图几何变化与报错）");
+        var logTail = CrashLog.Tail(20);
+        full.AppendLine(string.IsNullOrWhiteSpace(logTail) ? "  （还没有日志）" : logTail);
+        full.AppendLine();
         full.AppendLine("===== 诊断包结束 =====");
         return full.ToString();
     }
