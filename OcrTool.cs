@@ -221,12 +221,52 @@ static class OcrTool
 }
 
 /// <summary>识别结果窗</summary>
+/// <summary>文本拼装：识别结果是一行一条，粘到别处常常想要整段</summary>
+static class OcrText
+{
+    static bool IsLatinAlnum(char c) =>
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+
+    /// <summary>宽字符（中日韩），用来判断中英交界</summary>
+    static bool IsWide(char c) => c > 0x2E80;
+
+    /// <summary>keep=true 原样按行；false 时中文直接拼、西文之间补空格、空行当段落分隔</summary>
+    public static string Join(IList<string> lines, bool keep)
+    {
+        if (keep) return string.Join("\n", lines);
+
+        var sb = new StringBuilder();
+        foreach (var raw in lines)
+        {
+            var line = (raw ?? "").Trim();
+            if (line.Length == 0)
+            {
+                if (sb.Length > 0 && sb[sb.Length - 1] != '\n') sb.Append('\n');
+                continue;
+            }
+            if (sb.Length == 0 || sb[sb.Length - 1] == '\n')
+            {
+                sb.Append(line);
+                continue;
+            }
+            char a = sb[sb.Length - 1], b = line[0];
+            bool al = IsLatinAlnum(a), bl = IsLatinAlnum(b);
+            if ((al && bl) || (al && IsWide(b)) || (IsWide(a) && bl)) sb.Append(' ');
+            sb.Append(line);
+        }
+        while (sb.ToString().Contains("\n\n\n")) sb.Replace("\n\n\n", "\n\n");
+        return sb.ToString();
+    }
+}
+
 class OcrResultForm : Form
 {
     readonly Label status;
     readonly TextBox box;
     readonly Button copy;
+    readonly CheckBox keep;
     string qr;
+    string rawText = "";
 
     public OcrResultForm()
     {
@@ -257,10 +297,25 @@ class OcrResultForm : Form
         };
         Controls.Add(box);
 
+        keep = new CheckBox
+        {
+            Text = "保留换行",
+            Location = new Point(14, 381),
+            Size = new Size(120, 24),
+            Checked = Config.OcrKeepLineBreaks
+        };
+        keep.CheckedChanged += (s, e) =>
+        {
+            Config.OcrKeepLineBreaks = keep.Checked;
+            Config.Save();
+            Rebuild();
+        };
+        Controls.Add(keep);
+
         copy = new Button
         {
             Text = "复制全文",
-            Location = new Point(14, 376),
+            Location = new Point(150, 376),
             Size = new Size(110, 30)
         };
         copy.Click += (s, e) => CopyAll();
@@ -307,19 +362,8 @@ class OcrResultForm : Form
         }
 
         qr = qrText;
-        var lines = new List<string>();
-        if (!string.IsNullOrEmpty(qr))
-        {
-            lines.Add("【二维码 / 条形码】");
-            lines.Add(qr);
-            lines.Add("");
-        }
-        if (!string.IsNullOrEmpty(text))
-        {
-            lines.Add("【识别文字】");
-            lines.Add(text);
-        }
-        box.Text = lines.Count > 0 ? string.Join("\n", lines) : "";
+        rawText = text ?? "";
+        Rebuild();
 
         int lineCount = string.IsNullOrEmpty(text) ? 0 : text.Split('\n').Length;
         if (!string.IsNullOrEmpty(qr))
@@ -333,6 +377,25 @@ class OcrResultForm : Form
 
         status.ForeColor = error != null ? Color.Firebrick : Color.DimGray;
         copy.Text = string.IsNullOrEmpty(qr) ? "复制全文" : "复制（含二维码）";
+    }
+
+    /// <summary>勾选框一变就只重排文字，不重新识别</summary>
+    void Rebuild()
+    {
+        if (IsDisposed || Disposing) return;
+        var lines = new List<string>();
+        if (!string.IsNullOrEmpty(qr))
+        {
+            lines.Add("【二维码 / 条形码】");
+            lines.Add(qr);
+            lines.Add("");
+        }
+        if (!string.IsNullOrEmpty(rawText))
+        {
+            lines.Add("【识别文字】");
+            lines.Add(OcrText.Join(rawText.Split('\n'), keep.Checked));
+        }
+        box.Text = lines.Count > 0 ? string.Join("\n", lines) : "";
     }
 
     void CopyAll()
