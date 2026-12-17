@@ -303,6 +303,7 @@ class OcrResultForm : Form
     readonly TextBox box;
     readonly Button copy;
     readonly CheckBox keep;
+    readonly CheckBox autoCopy;
     string qr;
     string rawText = "";
 
@@ -339,7 +340,7 @@ class OcrResultForm : Form
         {
             Text = "保留换行",
             Location = new Point(14, 381),
-            Size = new Size(120, 24),
+            Size = new Size(110, 24),
             Checked = Config.OcrKeepLineBreaks
         };
         keep.CheckedChanged += (s, e) =>
@@ -350,10 +351,24 @@ class OcrResultForm : Form
         };
         Controls.Add(keep);
 
+        autoCopy = new CheckBox
+        {
+            Text = "自动复制",
+            Location = new Point(132, 381),
+            Size = new Size(110, 24),
+            Checked = Config.OcrAutoCopy
+        };
+        autoCopy.CheckedChanged += (s, e) =>
+        {
+            Config.OcrAutoCopy = autoCopy.Checked;
+            Config.Save();
+        };
+        Controls.Add(autoCopy);
+
         copy = new Button
         {
             Text = "复制全文",
-            Location = new Point(150, 376),
+            Location = new Point(250, 376),
             Size = new Size(110, 30)
         };
         copy.Click += (s, e) => CopyAll();
@@ -415,6 +430,13 @@ class OcrResultForm : Form
 
         status.ForeColor = error != null ? Color.Firebrick : Color.DimGray;
         copy.Text = string.IsNullOrEmpty(qr) ? "复制全文" : "复制（含二维码）";
+
+        // 自动进剪贴板（可在面板上关掉，选择会记住）
+        if (Config.OcrAutoCopy && !string.IsNullOrEmpty(box.Text))
+        {
+            try { Clipboard.SetText(box.Text); status.Text += " · 已复制"; }
+            catch (Exception) { status.Text += " · 剪贴板被占用，未复制"; }
+        }
     }
 
     /// <summary>勾选框一变就只重排文字，不重新识别</summary>
