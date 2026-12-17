@@ -43,6 +43,10 @@ static class Config
     public static float ToolbarScale { get; set; } = 1f;
     /// <summary>录屏保存目录（空 = 默认 视频\SnipSpot）</summary>
     public static string RecordDir { get; set; } = "";
+    /// <summary>保存对话框是否沿用上次存到的目录（关掉则每次从默认目录开始）</summary>
+    public static bool RememberSaveDir { get; set; } = true;
+    /// <summary>上一次存文件所在的目录</summary>
+    public static string LastSaveDir { get; set; } = "";
     /// <summary>OCR 结果窗上次的位置和大小（空 = 居中）</summary>
     public static Rectangle OcrPanelRect { get; set; } = Rectangle.Empty;
     /// <summary>OCR 识别完是否自动写进剪贴板（默认开）</summary>
@@ -92,6 +96,8 @@ static class Config
                         break;
                     case "ocrKeepLineBreaks": OcrKeepLineBreaks = kv[1].Trim() == "1"; break;
                     case "ocrAutoCopy": OcrAutoCopy = kv[1].Trim() == "1"; break;
+                    case "rememberSaveDir": RememberSaveDir = kv[1].Trim() == "1"; break;
+                    case "lastSaveDir": LastSaveDir = kv[1].Trim(); break;
                     case "ocrPanelRect":
                     {
                         var p4 = kv[1].Trim().Split(',');
@@ -158,6 +164,8 @@ static class Config
                 "captureDelay=" + CaptureDelay,
                 "ocrKeepLineBreaks=" + (OcrKeepLineBreaks ? "1" : "0"),
                 "ocrAutoCopy=" + (OcrAutoCopy ? "1" : "0"),
+                "rememberSaveDir=" + (RememberSaveDir ? "1" : "0"),
+                "lastSaveDir=" + LastSaveDir,
                 OcrPanelRect.Width > 0
                     ? "ocrPanelRect=" + OcrPanelRect.X + "," + OcrPanelRect.Y + "," + OcrPanelRect.Width + "," + OcrPanelRect.Height
                     : "ocrPanelRect=",
@@ -234,5 +242,43 @@ static class Config
     {
         try { return new DirectoryInfo(HistoryDir).GetFiles("*.png").Length; }
         catch (Exception) { return 0; }
+    }
+}
+/// <summary>
+/// 保存对话框的「上次存哪」：开了记住就用上次的目录，否则用调用方给的默认目录。
+/// 目录被删/盘符没了会自动回落，不会让对话框停在一个不存在的地方。
+/// </summary>
+static class SaveDir
+{
+    public static string LastValid
+    {
+        get
+        {
+            if (!Config.RememberSaveDir) return null;
+            var d = Config.LastSaveDir;
+            if (string.IsNullOrEmpty(d)) return null;
+            try { return Directory.Exists(d) ? d : null; } catch (Exception) { return null; }
+        }
+    }
+
+    public static void Apply(SaveFileDialog dlg, string fallback)
+    {
+        var dir = LastValid ?? fallback;
+        if (string.IsNullOrEmpty(dir)) return;
+        try { if (Directory.Exists(dir)) dlg.InitialDirectory = dir; }
+        catch (Exception) { }
+    }
+
+    public static void Note(string fileName)
+    {
+        if (!Config.RememberSaveDir || string.IsNullOrEmpty(fileName)) return;
+        try
+        {
+            var d = Path.GetDirectoryName(fileName);
+            if (string.IsNullOrEmpty(d)) return;
+            Config.LastSaveDir = d;
+            Config.Save();
+        }
+        catch (Exception) { }
     }
 }

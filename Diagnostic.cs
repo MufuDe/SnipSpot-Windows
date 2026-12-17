@@ -667,10 +667,12 @@ class DiagnosticForm : Form
             FileName = "snipspot-诊断-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt",
             Filter = "文本文件|*.txt|所有文件|*.*"
         };
+        SaveDir.Apply(dlg, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
             File.WriteAllText(dlg.FileName, box.Text, Encoding.UTF8);
+            SaveDir.Note(dlg.FileName);
             status.Text = "已保存：" + dlg.FileName;
         }
         catch (Exception ex)

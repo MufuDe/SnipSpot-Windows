@@ -36,6 +36,8 @@ class PinForm : Form
     public bool CanUndoEdit => undoImg != null;
     /// <summary>这张贴图对应截屏历史里的哪个文件；有它就把「位置+缩放」记回「最近捕获」</summary>
     public string HistoryPath;
+    /// <summary>画面上被标注过没有（有就把画面写回历史文件）</summary>
+    bool edited;
 
     public static PinForm Create(Bitmap bmp, Point screenPos, float zoom = 1f)
     {
@@ -533,6 +535,7 @@ class PinForm : Form
     void ApplyEdit(Bitmap next, bool remember = true)
     {
         if (IsDisposed) { next.Dispose(); return; }
+        edited = true;
 
         var anchor = ImageTopLeft;
         var old = img;
@@ -552,6 +555,22 @@ class PinForm : Form
         }
 
         NotifyGroupsChanged();
+        PersistEdited();
+    }
+
+    /// <summary>
+    /// 把改过的画面写回这张贴图对应的历史文件：不然关掉之后「最近捕获」贴回来是没标注的原图。
+    /// 写的是 PNG，和截屏历史同一格式、同一文件名，不新增文件。
+    /// </summary>
+    void PersistEdited()
+    {
+        if (string.IsNullOrEmpty(HistoryPath)) return;
+        try
+        {
+            img.Save(HistoryPath, ImageFormat.Png);
+            CrashLog.Note("贴图回写历史 · " + Path.GetFileName(HistoryPath));
+        }
+        catch (Exception ex) { CrashLog.Report("贴图回写历史", ex, true); }
     }
 
     /// <summary>
@@ -573,6 +592,7 @@ class PinForm : Form
         var swapped = undoImg;
         undoImg = img;           // 记住当前这张，再按一次就换回来
         img = swapped;
+        edited = true;
         // 不 Dispose：两张图现在都在手上（img / undoImg），下次回写时才回收更早的那张
 
         zoom = ClampZoom(zoom);
@@ -587,6 +607,8 @@ class PinForm : Form
                          new Rectangle(ImageTopLeft, ImageSize), 2600);
         }
         catch (Exception) { }
+
+        PersistEdited();
     }
 
     void SetShadow(bool? value)
@@ -657,10 +679,14 @@ class PinForm : Form
         using var dlg = new SaveFileDialog
         {
             Filter = "PNG 图片|*.png",
-            FileName = "SnipSpot-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png",
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
+            FileName = "SnipSpot-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png"
         };
-        if (dlg.ShowDialog() == DialogResult.OK) img.Save(dlg.FileName, ImageFormat.Png);
+        SaveDir.Apply(dlg, Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
+        if (dlg.ShowDialog() == DialogResult.OK)
+        {
+            img.Save(dlg.FileName, ImageFormat.Png);
+            SaveDir.Note(dlg.FileName);
+        }
     }
 
     protected override void OnClosed(EventArgs e)
@@ -668,6 +694,7 @@ class PinForm : Form
         // 关掉之前把「贴在哪、缩放多少」记到历史里，下次「最近捕获」原样贴回（和 mac 的 PinRecords 同一套语义）
         if (!string.IsNullOrEmpty(HistoryPath))
         {
+            if (edited) PersistEdited();
             try { Config.RecordRecent(HistoryPath, Location.X + Pad, Location.Y + Pad, zoom); }
             catch (Exception) { }
         }
