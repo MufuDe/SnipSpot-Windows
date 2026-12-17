@@ -31,6 +31,9 @@ class PinForm : Form
     bool hiddenAll;
     /// <summary>null = 跟随全局设置；true/false = 这张单独指定</summary>
     bool? shadowOverride;
+    /// <summary>一层撤销：上一次编辑前的画面。Ctrl+Z 在两次之间来回切，不堆多层历史。</summary>
+    Bitmap undoImg;
+    public bool CanUndoEdit => undoImg != null;
 
     public static PinForm Create(Bitmap bmp, Point screenPos, float zoom = 1f)
     {
@@ -400,6 +403,7 @@ class PinForm : Form
         base.OnKeyDown(e);
         if (e.KeyCode == Keys.Escape) { Close(); return; }
         if (e.KeyCode == Keys.Space) { EditThis(); return; }
+        if (e.Control && e.KeyCode == Keys.Z) { UndoEdit(); return; }
         if (e.Control && e.KeyCode == Keys.C) { Native.SetClipboardImage(img); return; }
         if (e.Control && e.KeyCode == Keys.S) { SaveAs(); return; }
     }
@@ -460,7 +464,8 @@ class PinForm : Form
     /// 把编辑后的图换回这张贴图：图片左上角原地不动，缩放 / 分组 / 阴影 / 缩略图开关全部保持。
     /// 尺寸变了也不重新居中、不重新 FitToScreen —— 只把左上角钉住。这是"原地替换"的语义。
     /// </summary>
-    void ApplyEdit(Bitmap next)
+    /// <param name="remember">true = 把换下来的旧图存进一层撤销槽；撤销自己换图时传 false</param>
+    void ApplyEdit(Bitmap next, bool remember = true)
     {
         if (IsDisposed) { next.Dispose(); return; }
 
@@ -476,9 +481,60 @@ class PinForm : Form
         Activate();
         BringToFront();
 
-        if (old != null && !ReferenceEquals(old, next)) old.Dispose();
+        if (old != null && !ReferenceEquals(old, next))
+        {
+            // 旧图别 Dispose，留作撤销；撤销槽里原本那张（更早的）这时才该扔
+            if (remember) { undoImg?.Dispose(); undoImg = old; }
+            else old.Dispose();
+        }
+
+        // 回写后左上角必须原地不动——写进日志，真机上能直接看到这句
+        var after = ImageTopLeft;
+        CrashLog.Note("贴图回写：锚点 " + anchor.X + "," + anchor.Y + " → " + after.X + "," + after.Y
+                      + "（" + (after == anchor ? "左上角固定" : "左上角被移动了") + "）"
+                      + " 尺寸 " + next.Width + "×" + next.Height);
+
         NotifyGroupsChanged();
         ZoomBadge.Show(PercentNow, new Rectangle(ImageTopLeft, ImageSize));
+    }
+
+    /// <summary>
+    /// Ctrl+Z：在「这次编辑后」和「上一次编辑前」的画面之间来回切。
+    /// 只留一层是有意的——贴图是看东西用的，不是绘图软件，堆历史反而难找。
+    /// </summary>
+    void UndoEdit()
+    {
+        if (undoImg == null)
+        {
+            try
+            {
+                TipChip.Show("这张贴图还没有可撤销的编辑",
+                             new Rectangle(ImageTopLeft, ImageSize), 2200);
+            }
+            catch (Exception) { }
+            return;
+        }
+        var swapped = undoImg;
+        undoImg = img;           // 记住当前这张，再按一次就换回来
+        img = swapped;
+        // 不 Dispose：两张图现在都在手上（img / undoImg），下次回写时才回收更早的那张
+
+        var anchor = ImageTopLeft;
+        zoom = ClampZoom(zoom);
+        LayoutNow();
+        Location = new Point(anchor.X - Pad, anchor.Y - Pad);
+        Render();
+        Show();
+        Activate();
+        BringToFront();
+        ZoomBadge.Show(PercentNow, new Rectangle(ImageTopLeft, ImageSize));
+
+        try
+        {
+            TipChip.Show("已退回上一次编辑 · 再按 Ctrl+Z 可换回来",
+                         new Rectangle(ImageTopLeft, ImageSize), 2600);
+        }
+        catch (Exception) { }
     }
 
     void SetShadow(bool? value)
@@ -496,6 +552,12 @@ class PinForm : Form
         menu.Items.Add("复制（Ctrl+C）", null, (s, e) => Native.SetClipboardImage(img));
         menu.Items.Add("保存为 PNG…", null, (s, e) => SaveAs());
         menu.Items.Add("编辑这张（空格）", null, (s, e) => EditThis());
+        var undoItem = new ToolStripMenuItem("退回上一次编辑（Ctrl+Z）")
+        {
+            Enabled = undoImg != null
+        };
+        undoItem.Click += (s, e) => UndoEdit();
+        menu.Items.Add(undoItem);
         menu.Items.Add(new ToolStripSeparator());
 
         var zoomItem = new ToolStripMenuItem("缩放 " + PercentNow + "%（滚轮缩放）") { Enabled = false };
@@ -553,6 +615,8 @@ class PinForm : Form
     {
         mini?.Dispose();
         mini = null;
+        undoImg?.Dispose();
+        undoImg = null;
         All.Remove(this);
         NotifyGroupsChanged();
         base.OnClosed(e);

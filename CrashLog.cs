@@ -75,6 +75,22 @@ static class CrashLog
         return sb.ToString();
     }
 
+    /// <summary>写一行普通记录（不是错误），用于真机上核对行为，比如贴图回写的锚点</summary>
+    public static void Note(string message)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath) ?? Config.Dir);
+            var fi = new FileInfo(FilePath);
+            if (fi.Exists && fi.Length > 512 * 1024)
+                File.WriteAllText(FilePath, "", Encoding.UTF8);
+            File.AppendAllText(FilePath,
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " · " + message + "\r\n",
+                Encoding.UTF8);
+        }
+        catch (Exception) { }
+    }
+
     public static void Report(string where, Exception ex, bool canContinue)
     {
         string text;
@@ -121,7 +137,7 @@ static class CrashLog
 /// <summary>关于框、设置页、崩溃日志共用的一处版本号</summary>
 static class AppInfo
 {
-    public const string Version = "0.13.16";
+    public const string Version = "0.13.17";
     public const string Author = "MufuDe";
     public const string Repo = "github.com/MufuDe/SnipSpot";
 }
