@@ -24,6 +24,15 @@ class PerspectiveForm : Form
     readonly System.Windows.Forms.Timer previewTimer;
     bool dirty = true;
 
+    // 底部操作条：与 mac 1.11.11 同一套（重选四点 / 宽 × 高 / 校正并编辑）
+    Rectangle barRect, resetRect, okRect;
+    TextBox wBox, hBox;
+    Size outSize;                   // 输出像素；拖角点时自动跟着四边形走，手改了就以手改的为准
+    int hoverBtn = -1;              // 悬停的按钮：0 重选四点、1 校正并编辑
+    static readonly Color BarFill = Color.FromArgb(240, 28, 28, 30);   // 与 mac 0.78 黑压在屏上等效
+    static readonly Color FieldFill = Color.FromArgb(55, 55, 58);      // 条底上叠白 0.14 的实色近似
+    static readonly Color Accent = Color.FromArgb(160, 90, 255);       // 与四边形边线同色
+
     public PerspectiveForm()
     {
         virtualBounds = Native.VirtualScreen;
@@ -42,11 +51,124 @@ class PerspectiveForm : Form
         BackColor = Color.Black;
 
         DefaultQuad();
+        outSize = NaturalSize();
+
+        wBox = MakeSizeBox();
+        hBox = MakeSizeBox();
+        Controls.Add(wBox);
+        Controls.Add(hBox);
+        LayoutBar();
+        SyncSizeFields();
 
         previewTimer = new System.Windows.Forms.Timer { Interval = 90 };
         previewTimer.Tick += (s, e) => { if (dirty) { RenderPreview(); dirty = false; } };
         previewTimer.Start();
         Open.Add(this);
+    }
+
+    /// <summary>新尺寸输入框：无边框、深底白字、居中，跟 mac 的 NSTextField 观感对齐</summary>
+    TextBox MakeSizeBox()
+    {
+        var t = new TextBox
+        {
+            BorderStyle = BorderStyle.None,
+            BackColor = FieldFill,
+            ForeColor = Color.White,
+            TextAlign = HorizontalAlignment.Center,
+            Font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel),
+            MaxLength = 5
+        };
+        t.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                ApplyFields();
+                ActiveControl = null;      // 回车 = 收起输入焦点（不直接提交，免得改尺寸时误出图）
+                e.SuppressKeyPress = true;
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                ActiveControl = null;
+                e.SuppressKeyPress = true;
+            }
+        };
+        t.LostFocus += (s, e) => ApplyFields();
+        // 指针进了输入框，Form 收不到 mousemove：顺手把按钮的悬停态清掉，免得亮着不动
+        t.MouseEnter += (s, e) => { if (hoverBtn != -1) { hoverBtn = -1; Invalidate(); } };
+        return t;
+    }
+
+    /// <summary>按四边形尺寸算自然输出像素（与 mac Perspective.naturalSize 的口径一致）</summary>
+    Size NaturalSize()
+    {
+        double topW = Dist(quad[0], quad[1]);
+        double bottomW = Dist(quad[3], quad[2]);
+        double leftH = Dist(quad[0], quad[3]);
+        double rightH = Dist(quad[1], quad[2]);
+        return new Size(Math.Max(16, (int)Math.Round((topW + bottomW) / 2)),
+                        Math.Max(16, (int)Math.Round((leftH + rightH) / 2)));
+    }
+
+    /// <summary>条的几何：436×48 居中靠底，按钮/输入框按 mac 的同一串偏移排</summary>
+    void LayoutBar()
+    {
+        const int w = 436, h = 48;
+        int x = Math.Min(Math.Max(16, (Width - w) / 2), Math.Max(16, Width - w - 16));
+        int y = Height - h - 56;
+        barRect = new Rectangle(x, y, w, h);
+
+        int cursor = x + 12;
+        resetRect = new Rectangle(cursor, y + 9, 84, 30);
+        cursor += 84 + 10;
+        wBox.Bounds = new Rectangle(cursor, y + 13, 70, 22);
+        cursor += 70 + 22;
+        hBox.Bounds = new Rectangle(cursor, y + 13, 70, 22);
+        cursor += 70 + 12;
+        okRect = new Rectangle(cursor, y + 9, 122, 30);
+    }
+
+    /// <summary>输入框 → outSize。夹在 16..16384，避免手滑输入把内存打爆</summary>
+    /// <summary>重选四点：回到默认四点并让尺寸跟着走（按钮与 R 键共用）</summary>
+    void ResetQuad()
+    {
+        DefaultQuad();
+        selected = -1;
+        hoverIndex = -1;
+        hoverEdge = -1;
+        SizeFollowQuad();
+        dirty = true;
+        RepaintNow();
+    }
+
+    void ApplyFields()
+    {
+        if (IsDisposed || Disposing) return;     // 关窗时控件释放也会触发 LostFocus，别在这里再画一遍
+        int w = ParseBox(wBox), h = ParseBox(hBox);
+        outSize = new Size(w, h);
+        SyncSizeFields();
+        dirty = true;
+        Invalidate();
+    }
+
+    static int ParseBox(TextBox t)
+    {
+        int v;
+        if (!int.TryParse(t.Text, out v)) v = 0;
+        return Math.Clamp(v, 16, 16384);
+    }
+
+    /// <summary>outSize → 输入框（拖角点、复位时同步）</summary>
+    void SyncSizeFields()
+    {
+        if (wBox != null && wBox.Text != outSize.Width.ToString()) wBox.Text = outSize.Width.ToString();
+        if (hBox != null && hBox.Text != outSize.Height.ToString()) hBox.Text = outSize.Height.ToString();
+    }
+
+    /// <summary>拖完四边形：尺寸跟着走（mac 同款做法），然后刷新输入框</summary>
+    void SizeFollowQuad()
+    {
+        outSize = NaturalSize();
+        SyncSizeFields();
     }
 
     const int GrabCorner = 30;  // 角点抓取半径，比 mac 的 22pt 视觉半径再宽一点，好抓
@@ -75,9 +197,18 @@ class PerspectiveForm : Form
         Update();
     }
 
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (wBox != null) LayoutBar();
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         previewTimer.Stop();
+        preview?.Dispose();
+        wBox?.Dispose();
+        hBox?.Dispose();
         Open.Remove(this);
         base.OnClosed(e);
     }
@@ -140,28 +271,87 @@ class PerspectiveForm : Form
         }
 
         DrawBar(g);
+        DrawHint(g);
     }
 
-    Rectangle BarRect()
+    /// <summary>圆角矩形（GDI+ 没有现成圆角）</summary>
+    static GraphicsPath RoundRect(Rectangle r, int radius)
     {
-        int w = 548, h = 52;
-        return new Rectangle((Width - w) / 2, Height - h - 36, w, h);
+        int d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+        var path = new GraphicsPath();
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d - 1, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d - 1, r.Bottom - d - 1, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d - 1, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
     }
 
     void DrawBar(Graphics g)
     {
-        var r = BarRect();
-        using (var bg = new SolidBrush(Color.FromArgb(240, 28, 28, 30)))
-            g.FillRectangle(bg, r);
-        using var font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
-        using var brush = new SolidBrush(Color.FromArgb(235, 235, 235));
-        var size = SourceSize();
-        var text = "拖角点对准四边 · 拖边中点整边平移 · 拖内部整体移动 · 输出 " + size.Width + " × " + size.Height;
-        g.DrawString(text, font, brush, r.X + 14, r.Y + 10);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        using var font2 = new Font("Microsoft YaHei UI", 11f, GraphicsUnit.Pixel);
-        using var hint = new SolidBrush(Color.FromArgb(150, 255, 255, 255));
-        g.DrawString("1–4 选角点 · 方向键微调 1px／Shift 10px · 双击复位 · R 重选 · Enter 校正 · Esc 退出", font2, hint, r.X + 14, r.Y + 30);
+        using (var bg = RoundRect(barRect, 12))
+        using (var brush = new SolidBrush(BarFill))
+            g.FillPath(brush, bg);
+
+        using var btnFont = new Font("Microsoft YaHei UI", 13f, GraphicsUnit.Pixel);
+
+        void Button(Rectangle r, string title, bool accent, bool hot)
+        {
+            using (var p = RoundRect(r, 8))
+            {
+                Color c;
+                if (accent) c = hot ? ControlPaint.Light(Accent, 0.12f) : Accent;
+                else
+                {
+                    // 白 0.14（常态）/ 0.22（悬停）压在条底上，GDI+ 不支持真半透明，算成实色
+                    double a = hot ? 0.22 : 0.14;
+                    c = Color.FromArgb(
+                        (int)(a * 255 + (1 - a) * 29),
+                        (int)(a * 255 + (1 - a) * 29),
+                        (int)(a * 255 + (1 - a) * 30));
+                }
+                using (var brush = new SolidBrush(c))
+                    g.FillPath(brush, p);
+            }
+            var size = g.MeasureString(title, btnFont);
+            using var fg = new SolidBrush(Color.White);
+            g.DrawString(title, btnFont, fg,
+                r.X + (r.Width - size.Width) / 2f, r.Y + (r.Height - size.Height) / 2f);
+        }
+
+        Button(resetRect, "重选四点", false, hoverBtn == 0);
+        Button(okRect, "校正并编辑 ⏎", true, hoverBtn == 1);
+
+        // 两个输入框之间的 ×
+        using var xFont = new Font("Consolas", 12f, GraphicsUnit.Pixel);
+        using var xBrush = new SolidBrush(Color.FromArgb(180, 255, 255, 255));
+        float mid = (wBox.Right + hBox.Left) / 2f;
+        var xs = g.MeasureString("×", xFont);
+        g.DrawString("×", xFont, xBrush, mid - xs.Width / 2f, barRect.Y + 18);
+
+        g.SmoothingMode = SmoothingMode.Default;
+    }
+
+    /// <summary>底部居中的一行提示（mac 是 drawQuadHint，位置、字号、圆角都照抄）</summary>
+    void DrawHint(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
+        const string text = "拖角点对准四角 · 拖边中点整边平移 · 拖内部整体移动 · Tab/1-4 换点 · 方向键微调 · R 重选 · ⏎ 校正 · Esc 退出";
+        var size = g.MeasureString(text, font);
+        var r = new Rectangle(
+            (Width - (int)size.Width - 24) / 2,
+            Height - (int)size.Height - 12 - 16,
+            (int)size.Width + 24,
+            (int)size.Height + 12);
+        using (var p = RoundRect(r, 8))
+        using (var bg = new SolidBrush(Color.FromArgb(153, 0, 0, 0)))
+            g.FillPath(bg, p);
+        using var fg = new SolidBrush(Color.FromArgb(235, 255, 255, 255));
+        g.DrawString(text, font, fg, r.X + 12, r.Y + 6);
+        g.SmoothingMode = SmoothingMode.Default;
     }
 
     static double DistToRect(PointF p, Rectangle r)
@@ -186,7 +376,7 @@ class PerspectiveForm : Form
             new Rectangle(m, Height - size.Height - m, size.Width, size.Height),
             new Rectangle(Width - size.Width - m, Height - size.Height - m, size.Width, size.Height)
         };
-        var bar = Rectangle.Inflate(BarRect(), 8, 8);
+        var bar = Rectangle.Inflate(barRect, 8, 8);
         var best = cands[0];
         double bestScore = double.MinValue;
         for (int i = 0; i < cands.Length; i++)
@@ -234,16 +424,6 @@ class PerspectiveForm : Form
         }
     }
 
-    Size SourceSize()
-    {
-        double topW = Dist(quad[0], quad[1]);
-        double bottomW = Dist(quad[3], quad[2]);
-        double leftH = Dist(quad[0], quad[3]);
-        double rightH = Dist(quad[1], quad[2]);
-        return new Size(Math.Max(2, (int)Math.Round((topW + bottomW) / 2)),
-                        Math.Max(2, (int)Math.Round((leftH + rightH) / 2)));
-    }
-
     static double Dist(PointF a, PointF b)
     {
         double dx = a.X - b.X, dy = a.Y - b.Y;
@@ -254,7 +434,7 @@ class PerspectiveForm : Form
     {
         try
         {
-            var size = SourceSize();
+            var size = outSize;
             int w = Math.Min(size.Width, 900);
             int h = Math.Max(2, (int)(size.Height * (double)w / size.Width));
             preview?.Dispose();
@@ -282,6 +462,12 @@ class PerspectiveForm : Form
     {
         base.OnMouseDown(e);
         var p = e.Location;
+
+        // 操作条优先：点在条上就不要把底下的角点/四边形拖走
+        if (resetRect.Contains(p)) { ResetQuad(); return; }
+        if (okRect.Contains(p)) { Commit(); return; }
+        if (barRect.Contains(p)) return;
+
         int ci = HitCorner(p);
         if (ci >= 0)
         {
@@ -332,6 +518,7 @@ class PerspectiveForm : Form
         if (dragIndex >= 0)
         {
             quad[dragIndex] = p;
+            SizeFollowQuad();
             RepaintNow();
             return;
         }
@@ -342,6 +529,7 @@ class PerspectiveForm : Form
             int a = dragEdge, b = (dragEdge + 1) % 4;
             quad[a] = new PointF(dragEdgeBase[a].X + dx, dragEdgeBase[a].Y + dy);
             quad[b] = new PointF(dragEdgeBase[b].X + dx, dragEdgeBase[b].Y + dy);
+            SizeFollowQuad();
             RepaintNow();
             return;
         }
@@ -350,9 +538,23 @@ class PerspectiveForm : Form
             float dx = p.X - dragWholeFrom.X, dy = p.Y - dragWholeFrom.Y;
             for (int i = 0; i < 4; i++)
                 quad[i] = new PointF(dragWholeBase[i].X + dx, dragWholeBase[i].Y + dy);
+            SizeFollowQuad();
             RepaintNow();
             return;
         }
+
+        // 操作条上的按钮：悬停发亮 + 手型
+        var pi = Point.Round(p);
+        int hb = resetRect.Contains(pi) ? 0 : okRect.Contains(pi) ? 1 : -1;
+        if (hb != hoverBtn) { hoverBtn = hb; Invalidate(); }
+        if (hb >= 0)
+        {
+            Cursor = Cursors.Hand;
+            hoverIndex = -1;
+            hoverEdge = -1;
+            return;
+        }
+        if (barRect.Contains(pi)) { Cursor = Cursors.Default; return; }
 
         // 悬停反馈：靠近角点/边中点就变手型 + 高亮，不用试才知道能不能抓
         int hc = HitCorner(p);
@@ -382,19 +584,25 @@ class PerspectiveForm : Form
         base.OnDoubleClick(e);
         // 双击角点/边中点：回到初始四点，省得一个个拖回来
         var p = PointToClient(Cursor.Position);
-        if (HitCorner(p) >= 0 || HitEdge(p) >= 0)
-        {
-            DefaultQuad();
-            selected = -1;
-            hoverIndex = -1;
-            hoverEdge = -1;
-            RepaintNow();
-        }
+        if (HitCorner(p) >= 0 || HitEdge(p) >= 0) ResetQuad();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+
+        // 正在宽高框里打字：除了 Enter/Esc（由输入框自己收尾），别让方向键、数字键跑去挪角点
+        if (ActiveControl is TextBox) return;
+
+        // Tab 换角点（mac 同款；不换控件焦点）
+        if (e.KeyCode == Keys.Tab)
+        {
+            selected = selected < 0 ? 0 : (selected + 1) % 4;
+            Invalidate();
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            return;
+        }
         if (e.KeyCode == Keys.D1 || e.KeyCode == Keys.NumPad1) { selected = 0; Invalidate(); return; }
         if (e.KeyCode == Keys.D2 || e.KeyCode == Keys.NumPad2) { selected = 1; Invalidate(); return; }
         if (e.KeyCode == Keys.D3 || e.KeyCode == Keys.NumPad3) { selected = 2; Invalidate(); return; }
@@ -419,13 +627,7 @@ class PerspectiveForm : Form
             return;
         }
         if (e.KeyCode == Keys.Enter) { Commit(); return; }
-        if (e.KeyCode == Keys.R)
-        {
-            DefaultQuad();
-            selected = -1;
-            RepaintNow();
-            return;
-        }
+        if (e.KeyCode == Keys.R && !e.Control && !e.Alt) { ResetQuad(); return; }
         int step = e.Shift ? 10 : 1;
         int dx = 0, dy = 0;
         if (e.KeyCode == Keys.Left) dx = -step;
@@ -449,8 +651,8 @@ class PerspectiveForm : Form
 
     void Commit()
     {
-        var size = SourceSize();
-        var warped = Warp.Rectify(shot, quad, size);
+        ApplyFields();                       // 万一还在输入框里没失焦，先按框里的值来
+        var warped = Warp.Rectify(shot, quad, outSize);
         Config.SaveToHistory(warped);
         Native.SetClipboardImage(warped);
         var minX = quad.Min(p => p.X);
