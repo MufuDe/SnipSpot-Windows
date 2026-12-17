@@ -278,7 +278,7 @@ class TrayContext : ApplicationContext
             catch (Exception ex) { CrashLog.Report("打开自检", ex, true); }
         }));
         Add("about", "其它", Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.13.34\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.13.35\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         Add("quit", "其它", Item("退出", "", (s, e) => Quit()), true);
     }
@@ -385,7 +385,8 @@ class TrayContext : ApplicationContext
         try
         {
             var img = new Bitmap(r.Path);
-            PinForm.Create(img, new Point(r.X, r.Y), r.Zoom);
+            var pin = PinForm.Create(img, new Point(r.X, r.Y), r.Zoom);
+            pin.HistoryPath = r.Path;
         }
         catch (Exception ex)
         {

@@ -38,6 +38,16 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.35（2026-12-17）
+
+**贴图现场记忆修好：关窗时把「位置 + 缩放」真正写回「最近捕获」。**
+
+`RecentItem` 里一直有 `Zoom` 字段，但三处 `RecordRecent` 全写死 `1f`，而且没有任何地方在贴图关闭时回写 —— 也就是说这个字段从来是摆设：拖动、滚轮缩放之后再点「最近捕获」，回来还是截图时的位置和 100%。
+
+- `PinForm` 新增 `HistoryPath`：框完直接贴（`CaptureForm.DoPin`）和从「最近捕获」贴回（`TrayContext.Repin`）时都绑上。
+- `PinForm.OnClosed` 回写 `Config.RecordRecent(Path, Location.X + Pad, Location.Y + Pad, zoom)` —— 用 `Pad` 还原成画面本身的左上角，而不是带阴影留白的窗口左上角。
+- 从 Windows 截图历史页再贴一次也会继续覆盖同一条记录（同路径去重），不会越攒越多。
+
 ### 0.13.34（2026-12-17）
 
 **OCR 结果窗记住位置和大小。**
