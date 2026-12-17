@@ -12,7 +12,7 @@ class SettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(470, 760);
+        ClientSize = new Size(520, 800);
         Font = new Font("Microsoft YaHei UI", 9f);
         BackColor = DarkUi.WinBg;
 
@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.13.38 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.13.39 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -307,11 +307,29 @@ class SettingsForm : Form
         cbSaveDir.CheckedChanged += (s2, e2) => { Config.RememberSaveDir = cbSaveDir.Checked; Config.Save(); };
         Controls.Add(cbSaveDir);
 
+        var cbKeepOriginals = new CheckBox
+        {
+            Text = "原图备份永久保留（不跟历史裁剪一起清）",
+            Location = new Point(20, 658),
+            AutoSize = true,
+            Checked = Config.KeepOriginals
+        };
+        cbKeepOriginals.CheckedChanged += (s2, e2) => { Config.KeepOriginals = cbKeepOriginals.Checked; Config.Save(); };
+        Controls.Add(cbKeepOriginals);
+        var lblOriginalsNote = new Label
+        {
+            Text = "标注前的原图存在 history\\原始\\，默认跟历史条数一起裁剪",
+            Location = new Point(38, 682),
+            AutoSize = true,
+            ForeColor = DarkUi.MutedFg
+        };
+        Controls.Add(lblOriginalsNote);
+
         var btnFolder = new Button
         {
             Text = "打开历史文件夹",
-            Location = new Point(20, 690),
-            Size = new Size(140, 30)
+            Location = new Point(20, 730),
+            Size = new Size(130, 30)
         };
         btnFolder.Click += (s, e) =>
         {
@@ -320,10 +338,27 @@ class SettingsForm : Form
         };
         Controls.Add(btnFolder);
 
+        var btnOriginals = new Button
+        {
+            Text = "打开原图备份",
+            Location = new Point(158, 730),
+            Size = new Size(130, 30)
+        };
+        btnOriginals.Click += (s, e) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(Config.OriginalsDir);
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Config.OriginalsDir + "\"") { UseShellExecute = true });
+            }
+            catch (Exception) { }
+        };
+        Controls.Add(btnOriginals);
+
         var btnMenu = new Button
         {
             Text = "菜单显示…",
-            Location = new Point(172, 690),
+            Location = new Point(296, 730),
             Size = new Size(110, 30)
         };
         btnMenu.Click += (s, e) => { using var f = new MenuSettingsForm(); f.ShowDialog(this); };
@@ -332,8 +367,8 @@ class SettingsForm : Form
         var btnClose = new Button
         {
             Text = "关闭",
-            Location = new Point(370, 690),
-            Size = new Size(80, 30),
+            Location = new Point(414, 730),
+            Size = new Size(86, 30),
             DialogResult = DialogResult.OK
         };
         // 这个窗是 Show() 打开的（不是 ShowDialog），DialogResult 不会自己关窗，得显式 Close

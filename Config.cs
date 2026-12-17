@@ -99,6 +99,7 @@ static class Config
                     case "ocrKeepLineBreaks": OcrKeepLineBreaks = kv[1].Trim() == "1"; break;
                     case "ocrAutoCopy": OcrAutoCopy = kv[1].Trim() == "1"; break;
                     case "rememberSaveDir": RememberSaveDir = kv[1].Trim() == "1"; break;
+                    case "keepOriginals": KeepOriginals = kv[1].Trim() == "1"; break;
                     case "lastSaveDir": LastSaveDir = kv[1].Trim(); break;
                     case "ocrPanelRect":
                     {
@@ -171,6 +172,7 @@ static class Config
                 "ocrKeepLineBreaks=" + (OcrKeepLineBreaks ? "1" : "0"),
                 "ocrAutoCopy=" + (OcrAutoCopy ? "1" : "0"),
                 "rememberSaveDir=" + (RememberSaveDir ? "1" : "0"),
+                "keepOriginals=" + (KeepOriginals ? "1" : "0"),
                 "lastSaveDir=" + LastSaveDir,
                 OcrPanelRect.Width > 0
                     ? "ocrPanelRect=" + OcrPanelRect.X + "," + OcrPanelRect.Y + "," + OcrPanelRect.Width + "," + OcrPanelRect.Height
@@ -246,6 +248,19 @@ static class Config
         Save();
     }
 
+    /// <summary>清掉「已标注」标记（用原图替换回去之后这张图算干净的）</summary>
+    public static void MarkRecentUnedited(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        var hit = Recents.FirstOrDefault(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (hit == null || !hit.Edited) return;
+        hit.Edited = false;
+        Save();
+    }
+
+    /// <summary>原图备份是否永久保留（默认 false：跟着历史裁剪一起清）</summary>
+    public static bool KeepOriginals { get; set; } = false;
+
     /// <summary>贴图标注前的原图备份目录（不进截屏历史，也不参与裁剪）</summary>
     public static string OriginalsDir =>
         Path.Combine(HistoryDir, "原始");
@@ -285,6 +300,7 @@ static class Config
     /// <summary>清掉没有对应历史文件的原图备份</summary>
     public static void PruneOriginals()
     {
+        if (KeepOriginals) return;   // 勾了「永久保留」就不动
         try
         {
             if (!Directory.Exists(OriginalsDir)) return;

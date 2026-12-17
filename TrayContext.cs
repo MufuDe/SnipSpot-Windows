@@ -278,7 +278,7 @@ class TrayContext : ApplicationContext
             catch (Exception ex) { CrashLog.Report("打开自检", ex, true); }
         }));
         Add("about", "其它", Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.13.38\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.13.39\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         Add("quit", "其它", Item("退出", "", (s, e) => Quit()), true);
     }
@@ -388,6 +388,15 @@ class TrayContext : ApplicationContext
             try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Config.HistoryDir + "\"") { UseShellExecute = true }); }
             catch (Exception) { }
         }));
+        parent.DropDownItems.Add(Item("打开原图备份文件夹", "originalsfolder", (s, e) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(Config.OriginalsDir);
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Config.OriginalsDir + "\"") { UseShellExecute = true });
+            }
+            catch (Exception) { }
+        }));
     }
 
     static string BackupPathOf(string path) =>
@@ -400,6 +409,9 @@ class TrayContext : ApplicationContext
         var orig = new ToolStripMenuItem("贴回原图（未标注）");
         orig.Click += (s, e) => RepinOriginal(r);
         m.Items.Add(orig);
+        var replace = new ToolStripMenuItem("用原图替换这条历史（去掉标注）");
+        replace.Click += (s, e) => ReplaceWithOriginal(r);
+        m.Items.Add(replace);
         var reveal = new ToolStripMenuItem("在资源管理器中显示");
         reveal.Click += (s, e) =>
         {
@@ -412,6 +424,33 @@ class TrayContext : ApplicationContext
         };
         m.Items.Add(reveal);
         m.Show(Cursor.Position);
+    }
+
+    /// 用原图盖回去：这条历史变回没标注的样子（文件名不变，位置记忆仍对得上）
+    void ReplaceWithOriginal(RecentItem r)
+    {
+        try
+        {
+            var backup = BackupPathOf(r.Path);
+            if (!File.Exists(backup))
+            {
+                Balloon("原图覆盖失败", "这张图的原图备份已经不在了。");
+                return;
+            }
+            File.Copy(backup, r.Path, true);
+            File.Delete(backup);
+            Config.MarkRecentUnedited(r.Path);
+            // 屏幕上的这张贴图也跟着换，不然看到的还是旧标注
+            foreach (var p in PinForm.All)
+                if (string.Equals(p.HistoryPath, r.Path, StringComparison.OrdinalIgnoreCase))
+                    p.ReloadFromHistory();
+            CrashLog.Note("用原图替换历史 · " + Path.GetFileName(r.Path));
+            Balloon("已用原图替换", "标注没了，这张图回到刚截下来的样子。");
+        }
+        catch (Exception ex)
+        {
+            Balloon("原图覆盖失败", ex.Message);
+        }
     }
 
     /// 把标注前的原图贴回屏幕：落成一条新历史，原来那条（标注版）不动
