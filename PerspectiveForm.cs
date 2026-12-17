@@ -297,7 +297,9 @@ class PerspectiveForm : Form
             if (r.Width <= 40 || r.Height <= 40) return false;
             // 桌面或最大化到整屏的那一层：套上去等于没套，四点还会贴死在屏幕边角
             if (r.Left <= 0 && r.Top <= 0 && r.Right >= Width - 1 && r.Bottom >= Height - 1) return false;
-            local = r;
+            // 窗口边界上通常压着 1px 描边 / 圆角抗锯齿，四点正好落在边界线上
+            // 校正出来的图会带一圈边——往里让 1px（与 mac 1.11.13 同口径）
+            local = Rectangle.Inflate(r, -1, -1);
             return true;
         }
         catch (Exception) { return false; }

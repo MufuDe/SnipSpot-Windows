@@ -38,6 +38,12 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.29（2026-12-17）
+
+**四点校正套窗口时内让 1px，与 macOS 1.11.13 对齐。**
+
+`TryHoverWindow()` 返回前 `Rectangle.Inflate(r, -1, -1)`：窗口边界上那 1px 描边、圆角抗锯齿不再被框进校正结果。只在“从窗口派生四点”时生效，屏幕候选与手拖的四点不变。
+
 ### 0.13.28（2026-12-17）
 
 **四点校正的提示条挪到屏幕顶部，与 macOS 一致。**
