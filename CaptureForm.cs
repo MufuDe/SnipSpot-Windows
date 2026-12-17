@@ -2417,15 +2417,16 @@ class CaptureForm : Form
         using var dlg = new SaveFileDialog
         {
             Filter = "PNG 图片|*.png|JPEG 图片|*.jpg",
-            FileName = "SnipSpot-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png",
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
+            FileName = "SnipSpot-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png"
         };
+        SaveDir.Apply(dlg, Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
         if (dlg.ShowDialog() == DialogResult.OK)
         {
             var fmt = dlg.FileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
                 ? System.Drawing.Imaging.ImageFormat.Jpeg
                 : System.Drawing.Imaging.ImageFormat.Png;
             bmp.Save(dlg.FileName, fmt);
+            SaveDir.Note(dlg.FileName);
             Toast?.Invoke("已保存：" + Path.GetFileName(dlg.FileName));
         }
         CloseAll();

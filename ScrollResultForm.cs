@@ -113,14 +113,15 @@ class ScrollResultForm : Form
         using var dlg = new SaveFileDialog
         {
             Filter = "PNG 图片|*.png|JPEG 图片|*.jpg",
-            FileName = "SnipSpot-scroll-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png",
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
+            FileName = "SnipSpot-scroll-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png"
         };
+        SaveDir.Apply(dlg, Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
         if (dlg.ShowDialog() != DialogResult.OK) return;
         var fmt = dlg.FileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
             ? System.Drawing.Imaging.ImageFormat.Jpeg
             : System.Drawing.Imaging.ImageFormat.Png;
         img.Save(dlg.FileName, fmt);
+        SaveDir.Note(dlg.FileName);
         Close();
     }
 

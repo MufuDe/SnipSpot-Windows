@@ -12,7 +12,7 @@ class SettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(470, 712);
+        ClientSize = new Size(470, 760);
         Font = new Font("Microsoft YaHei UI", 9f);
         BackColor = DarkUi.WinBg;
 
@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.13.35 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.13.36 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -296,10 +296,20 @@ class SettingsForm : Form
         recBox.Controls.Add(btnOpenDir);
         Controls.Add(recBox);
 
+        var cbSaveDir = new CheckBox
+        {
+            Text = "保存对话框记住上次的位置（关掉则每次从默认目录开始）",
+            Location = new Point(20, 632),
+            AutoSize = true,
+            Checked = Config.RememberSaveDir
+        };
+        cbSaveDir.CheckedChanged += (s2, e2) => { Config.RememberSaveDir = cbSaveDir.Checked; Config.Save(); };
+        Controls.Add(cbSaveDir);
+
         var btnFolder = new Button
         {
             Text = "打开历史文件夹",
-            Location = new Point(20, 640),
+            Location = new Point(20, 690),
             Size = new Size(140, 30)
         };
         btnFolder.Click += (s, e) =>
@@ -312,7 +322,7 @@ class SettingsForm : Form
         var btnMenu = new Button
         {
             Text = "菜单显示…",
-            Location = new Point(172, 640),
+            Location = new Point(172, 690),
             Size = new Size(110, 30)
         };
         btnMenu.Click += (s, e) => { using var f = new MenuSettingsForm(); f.ShowDialog(this); };
@@ -321,7 +331,7 @@ class SettingsForm : Form
         var btnClose = new Button
         {
             Text = "关闭",
-            Location = new Point(370, 640),
+            Location = new Point(370, 690),
             Size = new Size(80, 30),
             DialogResult = DialogResult.OK
         };
