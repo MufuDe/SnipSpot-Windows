@@ -278,7 +278,7 @@ class TrayContext : ApplicationContext
             catch (Exception ex) { CrashLog.Report("打开自检", ex, true); }
         }));
         Add("about", "其它", Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.13.37\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.13.38\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         Add("quit", "其它", Item("退出", "", (s, e) => Quit()), true);
     }
@@ -368,10 +368,19 @@ class TrayContext : ApplicationContext
                 }
                 var record = r;
                 item.Click += (s, e) => Repin(record);
+                // 标注过的图右键：可以贴回没标注的原图
+                if (r.Edited && File.Exists(BackupPathOf(r.Path)))
+                    item.MouseUp += (s, e) =>
+                    {
+                        if (e.Button == MouseButtons.Right) ShowRecentMenu(record);
+                    };
                 parent.DropDownItems.Add(item);
             }
             parent.DropDownItems.Add(new ToolStripSeparator());
-            parent.DropDownItems.Add(new ToolStripMenuItem("点条目 = 按原来的位置贴回屏幕") { Enabled = false });
+            var anyEdited = list.Exists(x => x.Edited);
+            parent.DropDownItems.Add(new ToolStripMenuItem(
+                anyEdited ? "点条目 = 按原位置贴回 · ✎ 条目右键可贴回原图" : "点条目 = 按原来的位置贴回屏幕")
+            { Enabled = false });
         }
         parent.DropDownItems.Add(new ToolStripSeparator());
         parent.DropDownItems.Add(Item("打开历史文件夹", "", (s, e) =>
@@ -379,6 +388,54 @@ class TrayContext : ApplicationContext
             try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Config.HistoryDir + "\"") { UseShellExecute = true }); }
             catch (Exception) { }
         }));
+    }
+
+    static string BackupPathOf(string path) =>
+        Path.Combine(Config.OriginalsDir, Path.GetFileName(path));
+
+    /// 最近捕获条目的右键菜单：贴回原图 / 在资源管理器中显示
+    void ShowRecentMenu(RecentItem r)
+    {
+        var m = new ContextMenuStrip();
+        var orig = new ToolStripMenuItem("贴回原图（未标注）");
+        orig.Click += (s, e) => RepinOriginal(r);
+        m.Items.Add(orig);
+        var reveal = new ToolStripMenuItem("在资源管理器中显示");
+        reveal.Click += (s, e) =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + r.Path + "\"")
+                { UseShellExecute = true });
+            }
+            catch (Exception) { }
+        };
+        m.Items.Add(reveal);
+        m.Show(Cursor.Position);
+    }
+
+    /// 把标注前的原图贴回屏幕：落成一条新历史，原来那条（标注版）不动
+    void RepinOriginal(RecentItem r)
+    {
+        try
+        {
+            var backup = BackupPathOf(r.Path);
+            if (!File.Exists(backup))
+            {
+                Balloon("没有原图备份", "这张图在标注之前没有留下原图。");
+                return;
+            }
+            var img = new Bitmap(backup);
+            var newPath = Config.SaveToHistory((Bitmap)img.Clone());
+            var pin = PinForm.Create(img, new Point(r.X, r.Y), r.Zoom);
+            pin.HistoryPath = newPath;
+            pin.SkipOriginalBackup();   // 这张本身就是原图，别再备份一份
+            CrashLog.Note("贴回原图 · " + Path.GetFileName(r.Path) + " → " + Path.GetFileName(newPath ?? ""));
+        }
+        catch (Exception ex)
+        {
+            Balloon("贴回原图失败", ex.Message);
+        }
     }
 
     void Repin(RecentItem r)
