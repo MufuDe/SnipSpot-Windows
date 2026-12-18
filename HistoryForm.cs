@@ -22,9 +22,10 @@ namespace SnipSpot
         readonly Label countLabel = new Label();
         readonly Label emptyLabel = new Label();
         readonly ComboBox sortBox = new ComboBox();
-        readonly ComboBox tagBox = new ComboBox();
+        readonly Button tagFilterBtn = new Button();
         readonly List<string> tagOptionList = new List<string>();
-        string tagFilter;
+        /// <summary>标签筛选（多个取交集，同时带这几个标签才留下）</summary>
+        HashSet<string> tagFilters = new HashSet<string>(Config.HistoryTags);
         readonly ListView list = new ListView();
         readonly ImageList thumbs = new ImageList { ImageSize = new Size(96, 64), ColorDepth = ColorDepth.Depth32Bit };
         readonly Label orphanLabel = new Label();
@@ -90,16 +91,13 @@ namespace SnipSpot
             list.LargeImageList = thumbs;
             list.MultiSelect = true;
             list.BorderStyle = BorderStyle.FixedSingle;
-            tagBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            tagBox.Location = new Point(16, 44);
-            tagBox.Size = new Size(180, 24);
-            tagBox.SelectedIndexChanged += (s2, e2) =>
-            {
-                if (refreshing) return;
-                tagFilter = tagBox.SelectedIndex <= 0 ? null : tagOptionList[tagBox.SelectedIndex - 1];
-                Reload();
-            };
-            Controls.Add(tagBox);
+            tagFilterBtn.Text = "标签：全部";
+            tagFilterBtn.TextAlign = ContentAlignment.MiddleLeft;
+            tagFilterBtn.Location = new Point(16, 44);
+            tagFilterBtn.Size = new Size(180, 24);
+            tagFilterBtn.FlatStyle = FlatStyle.Flat;
+            tagFilterBtn.Click += (s2, e2) => ShowTagPicker();
+            Controls.Add(tagFilterBtn);
             var tagManage = new Button
             {
                 Text = "管理…",
@@ -302,9 +300,16 @@ namespace SnipSpot
                     catch (Exception) { return false; }
                 });
             }
-            if (tagFilter != null)
-                shown = shown.Where(r => (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
-                                        .Any(t => t.Trim() == tagFilter));
+            if (tagFilters.Count > 0)
+            {
+                var need = new HashSet<string>(tagFilters);
+                shown = shown.Where(r =>
+                {
+                    var set = new HashSet<string>((r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                                  .Select(t => t.Trim()).Where(t => t.Length > 0));
+                    return need.IsSubsetOf(set);
+                });
+            }
             var list2 = shown.ToList();
             switch (Config.HistorySort)
             {
@@ -392,14 +397,59 @@ namespace SnipSpot
                           .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().OrderBy(t => t).ToList();
             tagOptionList.Clear();
             tagOptionList.AddRange(tags);
-            if (tagFilter != null && !tags.Contains(tagFilter)) tagOptionList.Add(tagFilter);
-            refreshing = true;
-            tagBox.Items.Clear();
-            tagBox.Items.Add(tags.Count == 0 ? "还没有标签" : "全部标签");
-            foreach (var t in tagOptionList) tagBox.Items.Add(tags.Contains(t) ? t : t + "（已无）");
-            tagBox.Enabled = tagOptionList.Count > 0;
-            tagBox.SelectedIndex = tagFilter == null ? 0 : tagOptionList.IndexOf(tagFilter) + 1;
-            refreshing = false;
+            foreach (var t in tagFilters) if (!tags.Contains(t)) tagOptionList.Add(t);
+            tagFilterBtn.Enabled = tagOptionList.Count > 0;
+            RefreshTagButtonText();
+        }
+
+        void RefreshTagButtonText()
+        {
+            if (tagFilters.Count == 0)
+            {
+                tagFilterBtn.Text = tagOptionList.Count == 0 ? "标签：还没有" : "标签：全部";
+                tagFilterBtn.ForeColor = DarkUi.MutedFg;
+                return;
+            }
+            var names = tagFilters.OrderBy(t => t).ToList();
+            string txt = "标签：" + string.Join(" ∩ ", names.Take(2));
+            if (names.Count > 2) txt += "  +" + (names.Count - 2);
+            tagFilterBtn.Text = txt;
+            tagFilterBtn.ForeColor = DarkUi.Accent;
+        }
+
+        /// <summary>「＋ 标签」式勾选菜单：勾上 = 加进筛选（取交集）</summary>
+        void ShowTagPicker()
+        {
+            var menu = new ContextMenuStrip();
+            if (tagOptionList.Count == 0)
+            {
+                menu.Items.Add(new ToolStripMenuItem("还没有标签") { Enabled = false });
+            }
+            foreach (var t in tagOptionList)
+            {
+                string tt = t;
+                var it = new ToolStripMenuItem(tt) { CheckOnClick = false, Checked = tagFilters.Contains(tt) };
+                it.Click += (s2, e2) =>
+                {
+                    if (!tagFilters.Remove(tt)) tagFilters.Add(tt);
+                    Config.HistoryTags = tagFilters.OrderBy(x => x).ToList();
+                    Config.Save();
+                    Reload();
+                };
+                menu.Items.Add(it);
+            }
+            if (tagFilters.Count > 0)
+            {
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("清空标签筛选", null, (s2, e2) =>
+                {
+                    tagFilters.Clear();
+                    Config.HistoryTags = new List<string>();
+                    Config.Save();
+                    Reload();
+                });
+            }
+            menu.Show(tagFilterBtn, new Point(0, tagFilterBtn.Height));
         }
 
         List<RecentItem> totalAll = new List<RecentItem>();
@@ -728,7 +778,11 @@ namespace SnipSpot
             }
             if (n == 0) return;
             Config.Save();
-            if (tagFilter == tag) tagFilter = null;
+            if (tagFilters.Remove(tag))
+            {
+                Config.HistoryTags = tagFilters.OrderBy(x => x).ToList();
+                Config.Save();
+            }
             CrashLog.Note("面板摘标签 · " + tag + " · " + n + " 条");
             Reload();
             onChanged?.Invoke();
@@ -772,7 +826,13 @@ namespace SnipSpot
             }
             if (n == 0) return;
             Config.Save();
-            if (tagFilter == from) tagFilter = target;
+            if (tagFilters.Contains(from))
+            {
+                tagFilters.Remove(from);
+                tagFilters.Add(target);
+                Config.HistoryTags = tagFilters.OrderBy(x => x).ToList();
+                Config.Save();
+            }
             CrashLog.Note("面板管理标签 · " + from + " → " + target + " · " + n + " 条");
             Reload();
             onChanged?.Invoke();
@@ -992,7 +1052,9 @@ namespace SnipSpot
                     var tt = t0;
                     fsub.DropDownItems.Add(tt, null, (s3, e3) =>
                     {
-                        tagFilter = tt;
+                        tagFilters.Add(tt);
+                        Config.HistoryTags = tagFilters.OrderBy(x => x).ToList();
+                        Config.Save();
                         Reload();
                     });
                     ssub.DropDownItems.Add(tt, null, (s3, e3) => StripTag(tt));
