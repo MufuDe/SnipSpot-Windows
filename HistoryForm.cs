@@ -108,6 +108,11 @@ namespace SnipSpot
             list.DoubleClick += (s, e) => { if (SelectedPath() is string p) onPin?.Invoke(p); };
             list.MouseUp += List_MouseUp;
             list.MouseMove += List_MouseMove;
+            list.MouseWheel += (s2, e2) =>
+            {
+                hoverMutedUntil = DateTime.UtcNow.AddMilliseconds(350);
+                HidePreview();
+            };
             list.ItemSelectionChanged += (s2, e2) => UpdateCountLabel();
             list.MouseLeave += (s2, e2) => HidePreview();
             list.AllowDrop = true;
@@ -199,8 +204,11 @@ namespace SnipSpot
             previewTimer.Tick += (s, e) => { previewTimer.Stop(); ShowPreview(previewPath); };
         }
 
+        DateTime hoverMutedUntil = DateTime.MinValue;
+
         void List_MouseMove(object sender, MouseEventArgs e)
         {
+            if (DateTime.UtcNow < hoverMutedUntil) { HidePreview(); return; }
             var hit = list.GetItemAt(e.X, e.Y);
             var path = hit == null ? null : (pathOf.TryGetValue(hit.Name, out var p) ? p : null);
             if (path == previewPath) return;
@@ -340,7 +348,7 @@ namespace SnipSpot
                 var item = new ListViewItem
                 {
                     Name = key,
-                    Text = (r.Edited ? "✎ " : "") + Path.GetFileName(r.Path),
+                    Text = (r.Edited ? "✎ " : "") + Path.GetFileName(r.Path) + TagSuffix(r.Tags),
                     ImageKey = key,
                     ToolTipText = r.Path
                 };
@@ -475,6 +483,18 @@ namespace SnipSpot
             CrashLog.Note("清理孤立原图备份 " + list.Count + " 份");
             RefreshOrphans();
             Reload();
+        }
+
+        /// <summary>列表项文字尾巴：最多两个标签，多的折成 +N</summary>
+        static string TagSuffix(string tags)
+        {
+            if (string.IsNullOrEmpty(tags)) return "";
+            var arr = tags.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                          .Select(t => t.Trim()).Where(t => t.Length > 0).ToList();
+            if (arr.Count == 0) return "";
+            var shown = arr.Take(2).Select(t => "#" + t).ToList();
+            if (arr.Count > 2) shown.Add("+" + (arr.Count - 2));
+            return "\n" + string.Join("  ", shown);
         }
 
         List<string> SelectedPaths()
@@ -686,23 +706,31 @@ namespace SnipSpot
         {
             var paths = SelectedPaths();
             if (paths.Count == 0) return;
-            var first = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, paths[0], StringComparison.OrdinalIgnoreCase));
-            string text;
-            using (var dlg = new TagDialog(paths.Count, first?.Tags ?? ""))
+            var allTags = Config.Recents.SelectMany(r => (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                                        .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().OrderBy(t => t).ToArray();
+            HashSet<string> add, remove;
+            string[] typed;
+            using (var dlg = new TagChipsDialog(paths, allTags))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                text = dlg.TagText;
+                add = dlg.AddTags;
+                remove = dlg.RemoveTags;
+                typed = dlg.TypedTags;
             }
-            var tags = text.Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
-                           .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToArray();
+            int n = 0;
             foreach (var p in paths)
             {
                 var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, p, StringComparison.OrdinalIgnoreCase));
                 if (rec == null) continue;
-                rec.Tags = string.Join(",", tags);
+                var set = new HashSet<string>((rec.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                              .Select(t => t.Trim()).Where(t => t.Length > 0));
+                var before = new HashSet<string>(set);
+                set.UnionWith(add); set.UnionWith(typed); set.ExceptWith(remove);
+                rec.Tags = string.Join(",", set.OrderBy(t => t));
+                if (!set.SetEquals(before)) n++;
             }
             Config.Save();
-            CrashLog.Note("面板打标签 · " + paths.Count + " 条 · " + string.Join("/", tags));
+            CrashLog.Note("面板打标签 · " + paths.Count + " 条 · 加[" + string.Join("/", add.Union(typed)) + "] 删[" + string.Join("/", remove) + "] · 变 " + n);
             Reload();
             onChanged?.Invoke();
         }

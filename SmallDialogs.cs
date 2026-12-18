@@ -98,4 +98,104 @@ namespace SnipSpot
             DarkUi.Apply(this);
         }
     }
+
+    /// <summary>打标签：已有标签按钮三态（不动 / 加 / 删），新标签写在输入框</summary>
+    public class TagChipsDialog : Form
+    {
+        readonly List<string> names = new List<string>();
+        readonly List<HashSet<string>> perFile = new List<HashSet<string>>();
+        readonly Dictionary<string, int> modes = new Dictionary<string, int>();   // 0 不动 1 加 2 删
+        readonly Dictionary<string, Button> buttons = new Dictionary<string, Button>();
+        readonly TextBox field = new TextBox();
+
+        public HashSet<string> AddTags => new HashSet<string>(modes.Where(kv => kv.Value == 1).Select(kv => kv.Key));
+        public HashSet<string> RemoveTags => new HashSet<string>(modes.Where(kv => kv.Value == 2).Select(kv => kv.Key));
+        public string[] TypedTags => field.Text.Split(new[] { ',', '，', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                                              .Select(t => t.Trim()).Where(t => t.Length > 0).ToArray();
+
+        public TagChipsDialog(IEnumerable<string> files, IEnumerable<string> allTags)
+        {
+            foreach (var f in files)
+            {
+                var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, f, StringComparison.OrdinalIgnoreCase));
+                perFile.Add(new HashSet<string>((rec?.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                                .Select(t => t.Trim()).Where(t => t.Length > 0)));
+            }
+            names.AddRange(allTags.Take(12));
+
+            int fileCount = perFile.Count;
+            Text = fileCount > 1 ? "给这 " + fileCount + " 条打标签" : "给这条打标签";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+
+            var hint = new Label
+            {
+                Text = "已有标签：点一下变＋（加到全部），再点变−（从全部删掉）；不动就不变。",
+                Location = new Point(16, 10),
+                Size = new Size(360, 34)
+            };
+            Controls.Add(hint);
+
+            int y = 46, col = 0;
+            foreach (var t in names)
+            {
+                var b = new Button
+                {
+                    Text = t,
+                    Location = new Point(16 + col * 120, y),
+                    Size = new Size(112, 26),
+                    FlatStyle = FlatStyle.Flat,
+                    Tag = t
+                };
+                b.Click += (s2, e2) => Cycle(t);
+                Controls.Add(b);
+                buttons[t] = b;
+                Paint(t);
+                col++;
+                if (col == 3) { col = 0; y += 30; }
+            }
+            if (names.Count > 0 && col != 0) y += 30;
+
+            field.Location = new Point(16, y + 6);
+            field.Size = new Size(360, 24);
+            field.PlaceholderText = "新标签，逗号分隔（如 项目B, 待跟进）";
+            Controls.Add(field);
+
+            var ok = new Button { Text = "保存", Location = new Point(212, y + 42), Size = new Size(80, 28) };
+            ok.Click += (s2, e2) => { DialogResult = DialogResult.OK; Close(); };
+            Controls.Add(ok);
+            var cancel = new Button { Text = "取消", Location = new Point(296, y + 42), Size = new Size(80, 28) };
+            cancel.Click += (s2, e2) => { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(cancel);
+
+            ClientSize = new Size(392, y + 84);
+            AcceptButton = ok;
+            CancelButton = cancel;
+            DarkUi.Apply(this);
+        }
+
+        void Cycle(string tag)
+        {
+            bool allHave = perFile.All(s => s.Contains(tag));
+            int cur = modes.TryGetValue(tag, out var m) ? m : 0;
+            modes[tag] = cur == 0 ? (allHave ? 2 : 1) : 0;
+            Paint(tag);
+        }
+
+        void Paint(string tag)
+        {
+            if (!buttons.TryGetValue(tag, out var b)) return;
+            int mode = modes.TryGetValue(tag, out var m) ? m : 0;
+            bool allHave = perFile.All(s => s.Contains(tag));
+            bool someHave = perFile.Any(s => s.Contains(tag));
+            if (mode == 1) { b.Text = "＋ " + tag; b.ForeColor = Color.FromArgb(80, 200, 120); }
+            else if (mode == 2) { b.Text = "− " + tag; b.ForeColor = Color.FromArgb(230, 110, 110); }
+            else if (allHave) { b.Text = "✓ " + tag; b.ForeColor = DarkUi.TextFg; }
+            else if (someHave) { b.Text = "± " + tag; b.ForeColor = DarkUi.MutedFg; }
+            else { b.Text = tag; b.ForeColor = DarkUi.MutedFg; }
+        }
+    }
 }
