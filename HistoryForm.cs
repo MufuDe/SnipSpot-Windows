@@ -100,6 +100,15 @@ namespace SnipSpot
                 Reload();
             };
             Controls.Add(tagBox);
+            var tagManage = new Button
+            {
+                Text = "管理…",
+                Location = new Point(202, 44),
+                Size = new Size(64, 24),
+                FlatStyle = FlatStyle.Flat
+            };
+            tagManage.Click += (s2, e2) => ManageTags();
+            Controls.Add(tagManage);
 
             list.Location = new Point(16, 74);
             list.Size = new Size(588, 464);
@@ -701,6 +710,74 @@ namespace SnipSpot
             if (n > 0) { Reload(); onChanged?.Invoke(); }
         }
 
+        /// <summary>把某个标签从选中项上摘掉</summary>
+        void StripTag(string tag)
+        {
+            var paths = SelectedPaths();
+            if (paths.Count == 0) return;
+            int n = 0;
+            foreach (var p in paths)
+            {
+                var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, p, StringComparison.OrdinalIgnoreCase));
+                if (rec == null) continue;
+                var set = new HashSet<string>((rec.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                              .Select(t => t.Trim()).Where(t => t.Length > 0));
+                if (!set.Remove(tag)) continue;
+                rec.Tags = string.Join(",", set.OrderBy(t => t));
+                n++;
+            }
+            if (n == 0) return;
+            Config.Save();
+            if (tagFilter == tag) tagFilter = null;
+            CrashLog.Note("面板摘标签 · " + tag + " · " + n + " 条");
+            Reload();
+            onChanged?.Invoke();
+        }
+
+        /// <summary>管理标签：看每个标签几条，改名即全局替换，重名就是合并</summary>
+        void ManageTags()
+        {
+            var counts = Config.Recents
+                .SelectMany(r => (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                      .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct())
+                .GroupBy(t => t)
+                .Select(g => new { Tag = g.Key, Count = g.Count() })
+                .OrderByDescending(x => x.Count).ThenBy(x => x.Tag)
+                .ToList();
+            if (counts.Count == 0)
+            {
+                MessageBox.Show(this, "还没有标签。右键一条截屏 → 标签 → 打标签… 先建几个。", "管理标签",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string from, to;
+            using (var dlg = new TagAdminDialog(counts.Select(c => (c.Tag, c.Count)).ToList()))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                from = dlg.OldTag;
+                to = dlg.NewTag;
+            }
+            if (string.IsNullOrEmpty(from) || string.IsNullOrWhiteSpace(to) || to.Trim() == from) return;
+            string target = to.Trim();
+            int n = 0;
+            foreach (var rec in Config.Recents)
+            {
+                var set = new HashSet<string>((rec.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                              .Select(t => t.Trim()).Where(t => t.Length > 0));
+                if (!set.Contains(from)) continue;
+                set.Remove(from);
+                set.Add(target);
+                rec.Tags = string.Join(",", set.OrderBy(t => t));
+                n++;
+            }
+            if (n == 0) return;
+            Config.Save();
+            if (tagFilter == from) tagFilter = target;
+            CrashLog.Note("面板管理标签 · " + from + " → " + target + " · " + n + " 条");
+            Reload();
+            onChanged?.Invoke();
+        }
+
         /// <summary>整批打标签（覆盖式，逗号分隔）</summary>
         void TagSelected()
         {
@@ -898,6 +975,34 @@ namespace SnipSpot
             }
             menu.Items.Add("重命名…", null, (s2, e2) => RenameSelected());
             menu.Items.Add("打标签…", null, (s2, e2) => TagSelected());
+
+            var mine = (Config.Recents.FirstOrDefault(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase))?.Tags ?? "")
+                       .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).Where(t => t.Length > 0).ToArray();
+            var tagRoot = new ToolStripMenuItem("标签");
+            if (mine.Length == 0)
+            {
+                tagRoot.DropDownItems.Add(new ToolStripMenuItem("这条还没有标签") { Enabled = false });
+            }
+            else
+            {
+                var fsub = new ToolStripMenuItem("按标签筛选");
+                var ssub = new ToolStripMenuItem("从选中的摘掉标签");
+                foreach (var t0 in mine)
+                {
+                    var tt = t0;
+                    fsub.DropDownItems.Add(tt, null, (s3, e3) =>
+                    {
+                        tagFilter = tt;
+                        Reload();
+                    });
+                    ssub.DropDownItems.Add(tt, null, (s3, e3) => StripTag(tt));
+                }
+                tagRoot.DropDownItems.Add(fsub);
+                tagRoot.DropDownItems.Add(ssub);
+                tagRoot.DropDownItems.Add(new ToolStripSeparator());
+            }
+            tagRoot.DropDownItems.Add("管理标签…", null, (s3, e3) => ManageTags());
+            menu.Items.Add(tagRoot);
             menu.Items.Add(new ToolStripSeparator());
             // 选中的整批活儿放最上面
             int selCount = list.SelectedItems.Count;
