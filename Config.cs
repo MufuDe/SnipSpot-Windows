@@ -10,6 +10,8 @@ class RecentItem
     public float Zoom = 1f;
     /// <summary>这张图在贴图上被标注过（「最近捕获」里标 ✎，也用来判断要不要备份原图）</summary>
     public bool Edited;
+    /// <summary>轻量标签（面板可按标签筛），逗号分隔存进 ini</summary>
+    public string Tags = "";
 }
 
 /// <summary>设置与历史目录（%APPDATA%\SnipSpot）</summary>
@@ -137,7 +139,8 @@ static class Config
                             Recents.Add(new RecentItem
                             {
                                 Path = p[0], X = x, Y = y, Zoom = z,
-                                Edited = p.Length >= 5 && p[4].Trim() == "1"
+                                Edited = p.Length >= 5 && p[4].Trim() == "1",
+                                Tags = p.Length >= 6 ? p[5].Trim() : ""
                             });
                         break;
                     }
@@ -193,7 +196,7 @@ static class Config
             foreach (var r in Recents.TakeLast(40))
                 lines.Add("recent=" + r.Path + "|" + r.X + "|" + r.Y + "|" +
                           r.Zoom.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" +
-                          (r.Edited ? "1" : "0"));
+                          (r.Edited ? "1" : "0") + "|" + (r.Tags ?? ""));
             File.WriteAllLines(FilePath, lines, Encoding.UTF8);
         }
         catch (Exception) { }

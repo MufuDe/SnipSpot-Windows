@@ -22,6 +22,9 @@ namespace SnipSpot
         readonly Label countLabel = new Label();
         readonly Label emptyLabel = new Label();
         readonly ComboBox sortBox = new ComboBox();
+        readonly ComboBox tagBox = new ComboBox();
+        readonly List<string> tagOptionList = new List<string>();
+        string tagFilter;
         readonly ListView list = new ListView();
         readonly ImageList thumbs = new ImageList { ImageSize = new Size(96, 64), ColorDepth = ColorDepth.Depth32Bit };
         readonly Label orphanLabel = new Label();
@@ -87,13 +90,25 @@ namespace SnipSpot
             list.LargeImageList = thumbs;
             list.MultiSelect = true;
             list.BorderStyle = BorderStyle.FixedSingle;
-            list.Location = new Point(16, 48);
-            list.Size = new Size(588, 490);
+            tagBox.DropDownStyle = ComboBoxStyle.DropDownList;
+            tagBox.Location = new Point(16, 44);
+            tagBox.Size = new Size(180, 24);
+            tagBox.SelectedIndexChanged += (s2, e2) =>
+            {
+                if (refreshing) return;
+                tagFilter = tagBox.SelectedIndex <= 0 ? null : tagOptionList[tagBox.SelectedIndex - 1];
+                Reload();
+            };
+            Controls.Add(tagBox);
+
+            list.Location = new Point(16, 74);
+            list.Size = new Size(588, 464);
             list.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             list.ShowItemToolTips = true;
             list.DoubleClick += (s, e) => { if (SelectedPath() is string p) onPin?.Invoke(p); };
             list.MouseUp += List_MouseUp;
             list.MouseMove += List_MouseMove;
+            list.ItemSelectionChanged += (s2, e2) => UpdateCountLabel();
             list.MouseLeave += (s2, e2) => HidePreview();
             list.AllowDrop = true;
             list.ItemDrag += List_ItemDrag;
@@ -270,6 +285,9 @@ namespace SnipSpot
                     catch (Exception) { return false; }
                 });
             }
+            if (tagFilter != null)
+                shown = shown.Where(r => (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                        .Any(t => t.Trim() == tagFilter));
             var list2 = shown.ToList();
             switch (Config.HistorySort)
             {
@@ -331,7 +349,10 @@ namespace SnipSpot
                 if (selectedPaths.Contains(r.Path)) item.Selected = true;
             }
 
-            countLabel.Text = list2.Count + " 条 · " + SizeText(all);
+            RefreshTagBox(all);
+            totalAll = all;
+            baseCountText = list2.Count + " 条 · " + SizeText(all);
+            UpdateCountLabel();
 
             // 命中 0 条时给一句人话，别让人以为历史丢了
             bool filtered = q.Length > 0 || idx != 0;
@@ -345,6 +366,61 @@ namespace SnipSpot
             }
             emptyLabel.Visible = list2.Count == 0;
             RefreshOrphans();
+        }
+
+        /// <summary>标签下拉：所有出现过的标签 + 「全部标签」；正在筛的标签没了也留着（标「已无」）</summary>
+        void RefreshTagBox(List<RecentItem> all)
+        {
+            var tags = all.SelectMany(r => (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                          .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().OrderBy(t => t).ToList();
+            tagOptionList.Clear();
+            tagOptionList.AddRange(tags);
+            if (tagFilter != null && !tags.Contains(tagFilter)) tagOptionList.Add(tagFilter);
+            refreshing = true;
+            tagBox.Items.Clear();
+            tagBox.Items.Add(tags.Count == 0 ? "还没有标签" : "全部标签");
+            foreach (var t in tagOptionList) tagBox.Items.Add(tags.Contains(t) ? t : t + "（已无）");
+            tagBox.Enabled = tagOptionList.Count > 0;
+            tagBox.SelectedIndex = tagFilter == null ? 0 : tagOptionList.IndexOf(tagFilter) + 1;
+            refreshing = false;
+        }
+
+        List<RecentItem> totalAll = new List<RecentItem>();
+        string baseCountText = "";
+
+        /// <summary>底栏：多选时补「已选 N 条 · 共 X · 最早→最新」</summary>
+        void UpdateCountLabel()
+        {
+            var sel = SelectedPaths();
+            if (sel.Count <= 1)
+            {
+                countLabel.Text = baseCountText;
+                return;
+            }
+            long bytes = 0;
+            DateTime lo = DateTime.MaxValue, hi = DateTime.MinValue;
+            foreach (var p in sel)
+            {
+                try
+                {
+                    var fi = new FileInfo(p);
+                    bytes += fi.Length;
+                    if (fi.LastWriteTime < lo) lo = fi.LastWriteTime;
+                    if (fi.LastWriteTime > hi) hi = fi.LastWriteTime;
+                }
+                catch (Exception) { }
+            }
+            countLabel.Text = baseCountText + "   ·   已选 " + sel.Count + " 条 · 共 " + KBText(bytes)
+                + (hi > lo || hi != DateTime.MinValue
+                    ? "   ·   " + lo.ToString("MM-dd HH:mm") + " → " + hi.ToString("MM-dd HH:mm")
+                    : "");
+        }
+
+        static string KBText(long bytes)
+        {
+            if (bytes < 1024) return bytes + " B";
+            if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.#") + " KB";
+            return (bytes / 1024.0 / 1024.0).ToString("0.#") + " MB";
         }
 
         /// <summary>更新下拉框文字（带计数）。改 Items 会触发 SelectedIndexChanged，用 refreshing 挡掉重入</summary>
@@ -558,6 +634,79 @@ namespace SnipSpot
             catch (Exception ex) { CrashLog.Report("删除历史", ex, true); }
         }
 
+        /// <summary>整批重命名：前缀 + 原名 + 后缀，时间戳主体不动</summary>
+        void RenameSelected()
+        {
+            var paths = SelectedPaths();
+            if (paths.Count == 0) return;
+            string pre, suf;
+            using (var dlg = new RenameDialog(paths.Count))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                pre = dlg.PrefixText;
+                suf = dlg.SuffixText;
+            }
+            if (pre.Length == 0 && suf.Length == 0) return;
+            int n = 0;
+            foreach (var p in paths)
+            {
+                try
+                {
+                    string baseName = Path.GetFileNameWithoutExtension(p);
+                    string ext = Path.GetExtension(p);
+                    string clean = (pre + baseName + suf).Replace("/", "-").Replace("\\", "-");
+                    string dst = Path.Combine(Config.HistoryDir, clean + ext);
+                    int i = 1;
+                    while (File.Exists(dst))
+                    {
+                        dst = Path.Combine(Config.HistoryDir, clean + "-" + i + ext);
+                        i++;
+                    }
+                    File.Move(p, dst);
+                    string bOld = Path.Combine(Config.OriginalsDir, Path.GetFileName(p));
+                    if (File.Exists(bOld))
+                    {
+                        string bNew = Path.Combine(Config.OriginalsDir, Path.GetFileName(dst));
+                        if (File.Exists(bNew)) File.Delete(bNew);
+                        File.Move(bOld, bNew);
+                    }
+                    var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, p, StringComparison.OrdinalIgnoreCase));
+                    if (rec != null) rec.Path = dst;
+                    Config.Save();
+                    CrashLog.Note("面板重命名 · " + Path.GetFileName(p) + " → " + Path.GetFileName(dst));
+                    n++;
+                }
+                catch (Exception ex) { CrashLog.Report("重命名截屏", ex, false); }
+            }
+            if (n > 0) { Reload(); onChanged?.Invoke(); }
+        }
+
+        /// <summary>整批打标签（覆盖式，逗号分隔）</summary>
+        void TagSelected()
+        {
+            var paths = SelectedPaths();
+            if (paths.Count == 0) return;
+            var first = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, paths[0], StringComparison.OrdinalIgnoreCase));
+            string text;
+            using (var dlg = new TagDialog(paths.Count, first?.Tags ?? ""))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                text = dlg.TagText;
+            }
+            var tags = text.Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
+                           .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToArray();
+            foreach (var p in paths)
+            {
+                var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, p, StringComparison.OrdinalIgnoreCase));
+                if (rec == null) continue;
+                rec.Tags = string.Join(",", tags);
+            }
+            Config.Save();
+            CrashLog.Note("面板打标签 · " + paths.Count + " 条 · " + string.Join("/", tags));
+            Reload();
+            onChanged?.Invoke();
+        }
+
         /// <summary>重新压缩成 JPEG（质量 80）：变小才替换，原图备份与贴图记录跟着改名</summary>
         void Recompress(string path)
         {
@@ -719,6 +868,8 @@ namespace SnipSpot
             {
                 menu.Items.Add(new ToolStripMenuItem("已是压缩格式，不再重新压缩") { Enabled = false });
             }
+            menu.Items.Add("重命名…", null, (s2, e2) => RenameSelected());
+            menu.Items.Add("打标签…", null, (s2, e2) => TagSelected());
             menu.Items.Add(new ToolStripSeparator());
             // 选中的整批活儿放最上面
             int selCount = list.SelectedItems.Count;
