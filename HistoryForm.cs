@@ -257,6 +257,8 @@ namespace SnipSpot
         /// <summary>顶栏那排控件收边：统一成「实心深灰块 + 圆角 + 无边框」，跟深色列表一个色系</summary>
         void StyleTopBar()
         {
+            Native.SetCue(searchBox.Handle, "搜文件名 / #标签 / 1920x1080");
+
             // DarkUi.Apply 会把 TextBox 的边框又刷回 FixedSingle，这里盖回来
             searchBox.BorderStyle = BorderStyle.None;
             searchBox.BackColor = DarkUi.FieldBg;
@@ -493,17 +495,9 @@ namespace SnipSpot
             if (idx == 1) shown = all.Where(r => !r.Edited);
             else if (idx == 2) shown = all.Where(r => r.Edited);
 
-            // 搜索：文件名 或 修改日期（yyyy-MM-dd HH:mm）命中即可
+            // 搜索：#标签 / 1920x1080 / 普通词（文件名、日期）
             var q = searchBox.Text.Trim();
-            if (q.Length > 0)
-            {
-                shown = shown.Where(r =>
-                {
-                    if (Path.GetFileName(r.Path).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
-                    try { return File.GetLastWriteTime(r.Path).ToString("yyyy-MM-dd HH:mm").Contains(q); }
-                    catch (Exception) { return false; }
-                });
-            }
+            if (q.Length > 0) shown = shown.Where(r => MatchesQuery(r, q));
             if (tagFilters.Count > 0)
             {
                 var need = new HashSet<string>(tagFilters);
@@ -1052,6 +1046,72 @@ namespace SnipSpot
                 i++;
             }
             return candidate;
+        }
+
+        /// <summary>搜索词：`#标签` 只看标签、`1920x1080` 只看尺寸、其余按文件名/修改日期</summary>
+        static bool MatchesQuery(RecentItem r, string query)
+        {
+            var q = query.Trim();
+            if (q.Length == 0) return true;
+
+            if (q.StartsWith("#"))
+            {
+                var want = q.Substring(1).Trim();
+                if (want.Length == 0) return true;
+                return (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                     .Select(t => t.Trim())
+                                     .Any(t => t.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+
+            int w, h;
+            if (TryParseSize(q, out w, out h))
+            {
+                var sz = ReadSize(r.Path);
+                return sz.HasValue && sz.Value.Width == w && sz.Value.Height == h;
+            }
+
+            if (Path.GetFileName(r.Path).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            try { return File.GetLastWriteTime(r.Path).ToString("yyyy-MM-dd HH:mm").Contains(q); }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>「1920x1080」拆宽高（x / × / * / 空格都认）</summary>
+        static bool TryParseSize(string text, out int w, out int h)
+        {
+            w = h = 0;
+            var t = text.ToLowerInvariant().Replace("×", "x").Replace("*", "x").Replace("＊", "x").Replace(" ", "");
+            var parts = t.Split(new[] { 'x' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 2) return false;
+            if (!int.TryParse(parts[0], out w) || !int.TryParse(parts[1], out h)) return false;
+            return w > 0 && h > 0;
+        }
+
+        // 按尺寸搜的时候要读图头，一张几十毫秒，缓存一下（路径 + 修改时间当键）
+        static readonly Dictionary<string, Size?> sizeCache = new Dictionary<string, Size?>();
+
+        static Size? ReadSize(string path)
+        {
+            string key;
+            try { key = path + "|" + File.GetLastWriteTime(path).Ticks; }
+            catch (Exception) { key = path; }
+            lock (sizeCache)
+            {
+                if (sizeCache.TryGetValue(key, out var hit)) return hit;
+            }
+            Size? got = null;
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var img = Image.FromStream(fs, false, false))
+                    got = new Size(img.Width, img.Height);
+            }
+            catch (Exception) { }
+            lock (sizeCache)
+            {
+                if (sizeCache.Count > 400) sizeCache.Clear();
+                sizeCache[key] = got;
+            }
+            return got;
         }
 
         /// <summary>标签名 + 它现在的颜色，写清单时一眼能对上行尾的色块</summary>

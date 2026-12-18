@@ -27,6 +27,18 @@ static class Native
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
     static extern int SetWindowTheme(IntPtr hWnd, string subApp, string subIdList);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+
+    public const int EM_SETCUEBANNER = 0x1501;
+
+    /// <summary>给输入框挂灰色占位提示（就是资源管理器搜索框那种）</summary>
+    public static void SetCue(IntPtr h, string text)
+    {
+        if (h == IntPtr.Zero) return;
+        try { SendMessage(h, EM_SETCUEBANNER, (IntPtr)1, text); } catch (Exception) { }
+    }
+
     /// <summary>让列表的滚动条/组头走系统深色主题（Win10 1809+ 有效；老系统设了也只是没效果）</summary>
     public static void DarkenWindow(IntPtr h)
     {
