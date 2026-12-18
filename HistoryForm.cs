@@ -20,6 +20,8 @@ namespace SnipSpot
         readonly ComboBox filterBox = new ComboBox();
         readonly TextBox searchBox = new TextBox();
         readonly Panel searchHost = new Panel();
+        readonly Button searchRecentBtn = new Button();
+        readonly System.Windows.Forms.Timer searchDebounce = new System.Windows.Forms.Timer { Interval = 900 };
         bool refreshing;
         readonly Label countLabel = new Label();
         readonly Label emptyLabel = new Label();
@@ -99,6 +101,24 @@ namespace SnipSpot
                 Config.HistorySearch = searchBox.Text;
                 Config.Save();
                 Reload();
+                searchDebounce.Stop();
+                searchDebounce.Start();
+            };
+            // Esc 一键清空
+            searchBox.KeyDown += (s2, e2) =>
+            {
+                if (e2.KeyCode == Keys.Escape && searchBox.Text.Length > 0)
+                {
+                    searchBox.Text = "";
+                    e2.SuppressKeyPress = true;
+                    e2.Handled = true;
+                }
+            };
+            searchDebounce.Tick += (s2, e2) =>
+            {
+                searchDebounce.Stop();
+                Config.NoteSearch(searchBox.Text);
+                Config.Save();
             };
             searchHost.Location = searchBox.Location;
             searchHost.Size = new Size(searchBox.Width, 24);
@@ -107,7 +127,19 @@ namespace SnipSpot
             searchBox.BackColor = DarkUi.FieldBg;
             searchBox.ForeColor = DarkUi.TextFg;
             searchBox.Location = new Point(8, 4);
-            searchBox.Size = new Size(searchHost.Width - 14, 17);
+            searchBox.Size = new Size(searchHost.Width - 14 - 18, 17);
+
+            searchRecentBtn.Text = "\u25BE";
+            searchRecentBtn.Location = new Point(searchHost.Width - 19, 2);
+            searchRecentBtn.Size = new Size(17, 20);
+            searchRecentBtn.FlatStyle = FlatStyle.Flat;
+            searchRecentBtn.FlatAppearance.BorderSize = 0;
+            searchRecentBtn.BackColor = DarkUi.FieldBg;
+            searchRecentBtn.ForeColor = DarkUi.MutedFg;
+            searchRecentBtn.TabStop = false;
+            searchRecentBtn.Cursor = Cursors.Hand;
+            searchRecentBtn.Click += (s2, e2) => ShowRecentSearches();
+            searchHost.Controls.Add(searchRecentBtn);
             searchHost.Controls.Add(searchBox);
             Controls.Add(searchHost);
             Round(searchHost, 6);
@@ -272,6 +304,11 @@ namespace SnipSpot
                 cb.ForeColor = DarkUi.TextFg;
             }
 
+            searchRecentBtn.BackColor = DarkUi.FieldBg;
+            searchRecentBtn.ForeColor = DarkUi.MutedFg;
+            searchRecentBtn.FlatAppearance.BorderSize = 0;
+            searchRecentBtn.FlatStyle = FlatStyle.Flat;
+
             // 顶部三个按钮：跟下拉同色、无边框、圆角
             foreach (var b in new[] { tagFilterBtn, tagManageBtn, dayJumpBtn })
             {
@@ -283,6 +320,36 @@ namespace SnipSpot
                 b.Cursor = Cursors.Hand;
                 Round(b, 6);
             }
+        }
+
+        /// <summary>搜索框右边那个 ▾：列出最近 5 条搜索词</summary>
+        void ShowRecentSearches()
+        {
+            var menu = new ContextMenuStrip { ShowImageMargin = false };
+            if (Config.RecentSearches.Count == 0)
+            {
+                menu.Items.Add(new ToolStripMenuItem("还没有搜索记录") { Enabled = false });
+            }
+            else
+            {
+                foreach (var t in Config.RecentSearches)
+                {
+                    var cap = t;
+                    menu.Items.Add(cap, null, (s2, e2) =>
+                    {
+                        searchBox.Text = cap;
+                        searchBox.Focus();
+                        searchBox.SelectionStart = searchBox.TextLength;
+                    });
+                }
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("清空记录", null, (s2, e2) =>
+                {
+                    Config.RecentSearches.Clear();
+                    Config.Save();
+                });
+            }
+            menu.Show(searchRecentBtn, new Point(0, searchRecentBtn.Height));
         }
 
         /// <summary>把控件裁成圆角（WinForms 没有圆角属性，只能给 Region）</summary>
