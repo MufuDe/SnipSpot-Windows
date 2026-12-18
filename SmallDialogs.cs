@@ -313,4 +313,84 @@ namespace SnipSpot
             DarkUi.Apply(this);
         }
     }
+
+    /// <summary>历史清理规则：条数 / 大小 / 天数 / 带标签保护（0 = 不限）</summary>
+    public class CleanupPolicyDialog : Form
+    {
+        readonly NumericUpDown count = new NumericUpDown();
+        readonly NumericUpDown sizeMB = new NumericUpDown();
+        readonly NumericUpDown days = new NumericUpDown();
+        readonly CheckBox protect = new CheckBox();
+
+        public int MaxCount => (int)count.Value;
+        public int MaxMB => (int)sizeMB.Value;
+        public int KeepDays => (int)days.Value;
+        public bool ProtectTagged => protect.Checked;
+
+        public CleanupPolicyDialog()
+        {
+            Text = "历史清理规则";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            ClientSize = new Size(440, 232);
+
+            var hint = new Label
+            {
+                Text = "填 0 表示这一项不限。改完会先算一遍预览，确认后才真删。",
+                Location = new Point(16, 12),
+                Size = new Size(408, 20)
+            };
+            Controls.Add(hint);
+
+            var l1 = new Label { Text = "最多保留", Location = new Point(16, 46), Size = new Size(110, 22), TextAlign = ContentAlignment.MiddleLeft };
+            Controls.Add(l1);
+            count.Location = new Point(132, 44);
+            count.Size = new Size(84, 24);
+            count.Maximum = 100000;
+            count.Minimum = 0;
+            count.Value = Math.Max(0, Math.Min(100000, Config.HistoryMax));
+            Controls.Add(count);
+            Controls.Add(new Label { Text = "张", Location = new Point(222, 46), Size = new Size(24, 22), TextAlign = ContentAlignment.MiddleLeft });
+
+            var l2 = new Label { Text = "总大小不超过", Location = new Point(16, 82), Size = new Size(110, 22), TextAlign = ContentAlignment.MiddleLeft };
+            Controls.Add(l2);
+            sizeMB.Location = new Point(132, 80);
+            sizeMB.Size = new Size(84, 24);
+            sizeMB.Maximum = 1000000;
+            sizeMB.Minimum = 0;
+            sizeMB.Value = Math.Max(0, Math.Min(1000000, Config.HistoryMaxMB));
+            Controls.Add(sizeMB);
+            Controls.Add(new Label { Text = "MB", Location = new Point(222, 82), Size = new Size(30, 22), TextAlign = ContentAlignment.MiddleLeft });
+
+            var l3 = new Label { Text = "只保留最近", Location = new Point(16, 118), Size = new Size(110, 22), TextAlign = ContentAlignment.MiddleLeft };
+            Controls.Add(l3);
+            days.Location = new Point(132, 116);
+            days.Size = new Size(84, 24);
+            days.Maximum = 3650;
+            days.Minimum = 0;
+            days.Value = Math.Max(0, Math.Min(3650, Config.HistoryKeepDays));
+            Controls.Add(days);
+            Controls.Add(new Label { Text = "天", Location = new Point(222, 118), Size = new Size(24, 22), TextAlign = ContentAlignment.MiddleLeft });
+
+            protect.Text = "带标签的图不自动删（保护起来）";
+            protect.Location = new Point(16, 152);
+            protect.Size = new Size(300, 24);
+            protect.Checked = Config.ProtectTagged;
+            Controls.Add(protect);
+
+            var ok = new Button { Text = "预览并清理", Location = new Point(200, 192), Size = new Size(110, 28) };
+            ok.Click += (s2, e2) => { DialogResult = DialogResult.OK; Close(); };
+            Controls.Add(ok);
+            var cancel = new Button { Text = "取消", Location = new Point(324, 192), Size = new Size(84, 28) };
+            cancel.Click += (s2, e2) => { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(cancel);
+
+            AcceptButton = ok;
+            CancelButton = cancel;
+            DarkUi.Apply(this);
+        }
+    }
 }
