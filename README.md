@@ -38,6 +38,15 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.42（2026-12-17）
+
+**历史面板能把图带走了：批量导出到文件夹、复制到剪贴板。**
+
+- 右键菜单最上面按选中数量给：「导出选中的 N 张到文件夹…」/「导出到文件夹…」、「复制选中的 N 张到剪贴板」/「复制图片到剪贴板」。
+- 导出用 `FolderBrowserDialog`，默认目录接 `SaveDir.LastValid`（和「另存为」共用上次位置），导完 `SaveDir.Note` 记下来；重名加 `-1`（`UniquePath`）；完成后打开该目录。
+- 复制：单张 `Clipboard.SetImage`，多张 `Clipboard.SetFileDropList`。
+- 两条都抽成 `ExportSelected()` / `CopySelected()`，右键菜单只做分派。
+
 ### 0.13.41（2026-12-17）
 
 **历史面板补上键盘、连选批量删、计数、搜索。**

@@ -242,12 +242,99 @@ namespace SnipSpot
             Reload();
         }
 
-        /// <summary>删当前选中的（可能多条）：有原图备份时先确认一句</summary>
-        void DeleteSelected()
+        List<string> SelectedPaths()
         {
             var paths = new List<string>();
             foreach (ListViewItem it in list.SelectedItems)
                 if (pathOf.TryGetValue(it.Name, out var p)) paths.Add(p);
+            return paths;
+        }
+
+        /// <summary>目标目录里重名就加 -1、-2</summary>
+        static string UniquePath(string dir, string name)
+        {
+            var candidate = Path.Combine(dir, name);
+            if (!File.Exists(candidate)) return candidate;
+            var baseName = Path.GetFileNameWithoutExtension(name);
+            var ext = Path.GetExtension(name);
+            int i = 1;
+            while (File.Exists(candidate))
+            {
+                candidate = Path.Combine(dir, baseName + "-" + i + ext);
+                i++;
+            }
+            return candidate;
+        }
+
+        /// <summary>把选中的几张拷进一个文件夹（默认记住上次保存位置）</summary>
+        void ExportSelected()
+        {
+            var files = SelectedPaths();
+            if (files.Count == 0) return;
+            using (var dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = "把这 " + files.Count + " 张截屏复制到所选文件夹";
+                var fallback = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+                dlg.SelectedPath = SaveDir.LastValid ?? fallback;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                var dir = dlg.SelectedPath;
+                int ok = 0;
+                string first = null;
+                foreach (var src in files)
+                {
+                    try
+                    {
+                        var dst = UniquePath(dir, Path.GetFileName(src));
+                        File.Copy(src, dst, false);
+                        first = first ?? dst;
+                        ok++;
+                    }
+                    catch (Exception ex) { CrashLog.Report("导出截屏", ex, true); }
+                }
+                if (first != null) SaveDir.Note(first);
+                CrashLog.Note("面板导出 " + ok + "/" + files.Count + " 张 → " + dir);
+                MessageBox.Show(ok == files.Count
+                        ? "导出 " + ok + " 张到 " + dir
+                        : "导出 " + ok + " 张，有 " + (files.Count - ok) + " 张失败：" + dir,
+                    "导出截屏", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "\"" + dir + "\"")
+                    { UseShellExecute = true });
+                }
+                catch (Exception) { }
+            }
+        }
+
+        /// <summary>单张给图像，多张给文件列表（粘进微信/邮件就是文件）</summary>
+        void CopySelected()
+        {
+            var files = SelectedPaths();
+            if (files.Count == 0) return;
+            try
+            {
+                if (files.Count == 1)
+                {
+                    using (var fs = new FileStream(files[0], FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (var src = new Bitmap(fs))
+                        Clipboard.SetImage(new Bitmap(src));
+                    CrashLog.Note("面板复制图片 · " + Path.GetFileName(files[0]));
+                }
+                else
+                {
+                    var col = new System.Collections.Specialized.StringCollection();
+                    col.AddRange(files.ToArray());
+                    Clipboard.SetFileDropList(col);
+                    CrashLog.Note("面板复制 " + files.Count + " 个文件引用");
+                }
+            }
+            catch (Exception ex) { CrashLog.Report("复制截屏", ex, true); }
+        }
+
+        /// <summary>删当前选中的（可能多条）：有原图备份时先确认一句</summary>
+        void DeleteSelected()
+        {
+            var paths = SelectedPaths();
             if (paths.Count == 0) return;
             if (paths.Count > 1)
             {
@@ -305,6 +392,20 @@ namespace SnipSpot
 
             var backup = Path.Combine(Config.OriginalsDir, Path.GetFileName(path));
             var menu = new ContextMenuStrip();
+            // 选中的整批活儿放最上面
+            int selCount = list.SelectedItems.Count;
+            if (selCount > 1)
+            {
+                menu.Items.Add("导出选中的 " + selCount + " 张到文件夹…", null, (s2, e2) => ExportSelected());
+                menu.Items.Add("复制选中的 " + selCount + " 张到剪贴板", null, (s2, e2) => CopySelected());
+                menu.Items.Add(new ToolStripSeparator());
+            }
+            else
+            {
+                menu.Items.Add("导出到文件夹…", null, (s2, e2) => ExportSelected());
+                menu.Items.Add("复制图片到剪贴板", null, (s2, e2) => CopySelected());
+                menu.Items.Add(new ToolStripSeparator());
+            }
             menu.Items.Add("贴回屏幕", null, (s2, e2) => onPin?.Invoke(path));
             if (File.Exists(backup))
             {
