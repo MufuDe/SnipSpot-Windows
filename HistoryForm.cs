@@ -17,6 +17,7 @@ namespace SnipSpot
         readonly TextBox searchBox = new TextBox();
         bool refreshing;
         readonly Label countLabel = new Label();
+        readonly Label emptyLabel = new Label();
         readonly ListView list = new ListView();
         readonly ImageList thumbs = new ImageList { ImageSize = new Size(96, 64), ColorDepth = ColorDepth.Depth32Bit };
         readonly Label orphanLabel = new Label();
@@ -91,8 +92,20 @@ namespace SnipSpot
             list.KeyDown += (s, e) =>
             {
                 if (e.KeyCode == Keys.Delete) DeleteSelected();
+                if (e.Control && e.KeyCode == Keys.I) { InvertSelection(); e.Handled = true; }
             };
             Controls.Add(list);
+
+            emptyLabel.AutoSize = false;
+            emptyLabel.TextAlign = ContentAlignment.MiddleCenter;
+            emptyLabel.ForeColor = DarkUi.MutedFg;
+            emptyLabel.BackColor = Color.Transparent;
+            emptyLabel.Location = new Point(16, 48);
+            emptyLabel.Size = new Size(588, 490);
+            emptyLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            emptyLabel.Visible = false;
+            Controls.Add(emptyLabel);
+            emptyLabel.BringToFront();
 
             orphanLabel.AutoSize = true;
             orphanLabel.ForeColor = DarkUi.MutedFg;
@@ -197,6 +210,18 @@ namespace SnipSpot
             }
 
             countLabel.Text = list2.Count + " 条 · " + SizeText(all);
+
+            // 命中 0 条时给一句人话，别让人以为历史丢了
+            bool filtered = q.Length > 0 || idx != 0;
+            if (list2.Count == 0)
+            {
+                string head = q.Length > 0 ? "没有匹配的截屏"
+                    : (idx == 1 ? "这里没有未标注的原图" : (idx == 2 ? "还没有标注过的截屏" : "这里还没有截屏"));
+                emptyLabel.Text = head + (filtered
+                    ? (q.Length > 0 ? "\n换个词试试，或者清掉搜索条件" : "\n换个筛选，或者切回「全部」")
+                    : "");
+            }
+            emptyLabel.Visible = list2.Count == 0;
             RefreshOrphans();
         }
 
@@ -356,11 +381,29 @@ namespace SnipSpot
                 if (MessageBox.Show(msg, "删除截屏", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
                     return;
             }
+            int landing = 0;
+            for (int i = 0; i < list.Items.Count; i++)
+            {
+                if (!list.Items[i].Selected) continue;
+                landing = i;
+                break;
+            }
             int n = 0;
             foreach (var p in paths) if (DeleteOneFile(p)) n++;
             CrashLog.Note("面板批量删除 " + n + " 条截屏");
             Reload();
+            SelectAt(landing);
             onChanged?.Invoke();
+        }
+
+        /// <summary>删完把选中落到原来那条的位置，连着删不用重新找</summary>
+        void SelectAt(int index)
+        {
+            if (list.Items.Count == 0) return;
+            int i = Math.Max(0, Math.Min(index, list.Items.Count - 1));
+            list.SelectedItems.Clear();
+            list.Items[i].Selected = true;
+            list.Items[i].Focused = true;
         }
 
         bool DeleteOneFile(string path)
@@ -393,6 +436,19 @@ namespace SnipSpot
             catch (Exception ex) { CrashLog.Report("删除历史", ex, true); }
         }
 
+        /// <summary>反选：选中的取消、没选中的选中</summary>
+        void InvertSelection()
+        {
+            if (list.Items.Count == 0) return;
+            var was = new HashSet<int>();
+            foreach (ListViewItem it in list.SelectedItems) was.Add(it.Index);
+            list.BeginUpdate();
+            list.SelectedItems.Clear();
+            for (int i = 0; i < list.Items.Count; i++)
+                if (!was.Contains(i)) list.Items[i].Selected = true;
+            list.EndUpdate();
+        }
+
         void List_MouseUp(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Right) return;
@@ -404,6 +460,8 @@ namespace SnipSpot
 
             var backup = Path.Combine(Config.OriginalsDir, Path.GetFileName(path));
             var menu = new ContextMenuStrip();
+            menu.Items.Add("反选（Ctrl+I）", null, (s2, e2) => InvertSelection());
+            menu.Items.Add(new ToolStripSeparator());
             // 选中的整批活儿放最上面
             int selCount = list.SelectedItems.Count;
             if (selCount > 1)
