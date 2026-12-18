@@ -14,6 +14,8 @@ namespace SnipSpot
     public class HistoryForm : Form
     {
         readonly ComboBox filterBox = new ComboBox();
+        readonly TextBox searchBox = new TextBox();
+        bool refreshing;
         readonly Label countLabel = new Label();
         readonly ListView list = new ListView();
         readonly ImageList thumbs = new ImageList { ImageSize = new Size(96, 64), ColorDepth = ColorDepth.Depth32Bit };
@@ -36,7 +38,7 @@ namespace SnipSpot
             onChanged = changed;
 
             Text = "截屏历史";
-            ClientSize = new Size(560, 600);
+            ClientSize = new Size(620, 620);
             MinimumSize = new Size(420, 340);
             StartPosition = FormStartPosition.CenterScreen;
             ShowInTaskbar = true;
@@ -46,42 +48,48 @@ namespace SnipSpot
             filterBox.SelectedIndex = 0;
             filterBox.Location = new Point(16, 14);
             filterBox.Size = new Size(110, 24);
-            filterBox.SelectedIndexChanged += (s, e) => Reload();
+            filterBox.SelectedIndexChanged += (s, e) => { if (!refreshing) Reload(); };
             Controls.Add(filterBox);
 
+            searchBox.Location = new Point(136, 14);
+            searchBox.Size = new Size(160, 24);
+            searchBox.TextChanged += (s, e) => Reload();
+            Controls.Add(searchBox);
+
             countLabel.AutoSize = true;
-            countLabel.Location = new Point(138, 18);
+            countLabel.Location = new Point(306, 18);
             countLabel.ForeColor = DarkUi.MutedFg;
             Controls.Add(countLabel);
 
-            var btnFolder = new Button { Text = "打开文件夹", Location = new Point(392, 12), Size = new Size(110, 28) };
+            var btnFolder = new Button { Text = "打开文件夹", Location = new Point(492, 12), Size = new Size(110, 28) };
+            btnFolder.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnFolder.Click += (s, e) => OpenPath(Config.HistoryDir);
             Controls.Add(btnFolder);
 
             list.View = View.LargeIcon;
             list.LargeImageList = thumbs;
-            list.MultiSelect = false;
+            list.MultiSelect = true;
             list.BorderStyle = BorderStyle.FixedSingle;
             list.Location = new Point(16, 48);
-            list.Size = new Size(528, 470);
+            list.Size = new Size(588, 490);
             list.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             list.ShowItemToolTips = true;
             list.DoubleClick += (s, e) => { if (SelectedPath() is string p) onPin?.Invoke(p); };
             list.MouseUp += List_MouseUp;
             list.KeyDown += (s, e) =>
             {
-                if (e.KeyCode == Keys.Delete && SelectedPath() is string p) DeleteOne(p);
+                if (e.KeyCode == Keys.Delete) DeleteSelected();
             };
             Controls.Add(list);
 
             orphanLabel.AutoSize = true;
             orphanLabel.ForeColor = DarkUi.MutedFg;
-            orphanLabel.Location = new Point(16, 572);
+            orphanLabel.Location = new Point(16, 592);
             orphanLabel.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
             Controls.Add(orphanLabel);
 
             orphanButton.Text = "清理孤立备份";
-            orphanButton.Location = new Point(424, 566);
+            orphanButton.Location = new Point(484, 586);
             orphanButton.Size = new Size(120, 26);
             orphanButton.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
             orphanButton.Click += (s, e) => CleanOrphans();
@@ -109,11 +117,35 @@ namespace SnipSpot
             foreach (var r in Enumerable.Reverse(Config.Recents))
                 if (File.Exists(r.Path)) all.Add(r);
 
+            // 顶栏筛选带数字：全部 49 / 原图 49 / 已标注 0
+            int editedCount = all.Count(r => r.Edited);
+            UpdateFilterLabels(new[] {
+                "全部 " + all.Count,
+                "原图 " + (all.Count - editedCount),
+                "已标注 " + editedCount
+            });
+
             int idx = filterBox.SelectedIndex;
             IEnumerable<RecentItem> shown = all;
             if (idx == 1) shown = all.Where(r => !r.Edited);
             else if (idx == 2) shown = all.Where(r => r.Edited);
+
+            // 搜索：文件名 或 修改日期（yyyy-MM-dd HH:mm）命中即可
+            var q = searchBox.Text.Trim();
+            if (q.Length > 0)
+            {
+                shown = shown.Where(r =>
+                {
+                    if (Path.GetFileName(r.Path).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    try { return File.GetLastWriteTime(r.Path).ToString("yyyy-MM-dd HH:mm").Contains(q); }
+                    catch (Exception) { return false; }
+                });
+            }
             var list2 = shown.ToList();
+            var selectedPaths = new HashSet<string>(
+                list.SelectedItems.Cast<ListViewItem>()
+                    .Select(i => pathOf.TryGetValue(i.Name, out var p) ? p : null)
+                    .Where(p => p != null));
 
             foreach (var r in list2)
             {
@@ -149,10 +181,22 @@ namespace SnipSpot
                 };
                 list.Items.Add(item);
                 pathOf[key] = r.Path;
+                if (selectedPaths.Contains(r.Path)) item.Selected = true;
             }
 
             countLabel.Text = list2.Count + " 条 · " + SizeText(all);
             RefreshOrphans();
+        }
+
+        /// <summary>更新下拉框文字（带计数）。改 Items 会触发 SelectedIndexChanged，用 refreshing 挡掉重入</summary>
+        void UpdateFilterLabels(string[] labels)
+        {
+            refreshing = true;
+            int keep = Math.Max(0, filterBox.SelectedIndex);
+            filterBox.Items.Clear();
+            filterBox.Items.AddRange(labels);
+            filterBox.SelectedIndex = keep;
+            refreshing = false;
         }
 
         static string SizeText(List<RecentItem> items)
@@ -198,6 +242,41 @@ namespace SnipSpot
             Reload();
         }
 
+        /// <summary>删当前选中的（可能多条）：有原图备份时先确认一句</summary>
+        void DeleteSelected()
+        {
+            var paths = new List<string>();
+            foreach (ListViewItem it in list.SelectedItems)
+                if (pathOf.TryGetValue(it.Name, out var p)) paths.Add(p);
+            if (paths.Count == 0) return;
+            if (paths.Count > 1)
+            {
+                int withBackup = paths.Count(p => File.Exists(Path.Combine(Config.OriginalsDir, Path.GetFileName(p))));
+                var msg = "删掉这 " + paths.Count + " 条截屏？"
+                    + (withBackup > 0 ? "\n其中 " + withBackup + " 条有原图备份，会一起删掉，删了找不回来。" : "\n删了找不回来。");
+                if (MessageBox.Show(msg, "删除截屏", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
+                    return;
+            }
+            int n = 0;
+            foreach (var p in paths) if (DeleteOneFile(p)) n++;
+            CrashLog.Note("面板批量删除 " + n + " 条截屏");
+            onChanged?.Invoke();
+            Reload();
+        }
+
+        bool DeleteOneFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+                var backup = Path.Combine(Config.OriginalsDir, Path.GetFileName(path));
+                if (File.Exists(backup)) File.Delete(backup);
+                Config.Recents.RemoveAll(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+                return true;
+            }
+            catch (Exception ex) { CrashLog.Report("删除历史", ex, true); return false; }
+        }
+
         void DeleteOne(string path)
         {
             try
@@ -210,6 +289,7 @@ namespace SnipSpot
                 CrashLog.Note("面板删除历史 · " + Path.GetFileName(path));
                 onChanged?.Invoke();
                 Reload();
+                return;
             }
             catch (Exception ex) { CrashLog.Report("删除历史", ex, true); }
         }

@@ -38,6 +38,16 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.41（2026-12-17）
+
+**历史面板补上键盘、连选批量删、计数、搜索。**
+
+- 顶栏筛选带数字：`全部 49 / 原图 49 / 已标注 0`（`UpdateFilterLabels` 改 Items 时用 `refreshing` 挡掉重入，不然会自己触发自己刷）。
+- 搜索框：命中文件名或修改时间 `yyyy-MM-dd HH:mm` 即可（尺寸要读图才拿得到，不参与搜索）。
+- `list.MultiSelect = true`：Ctrl / Shift 多选，`Delete` 删所有选中的；多条时先 `MessageBox` 确认，并报出其中几条带原图备份。
+- 重排列表后按文件路径恢复原来的选中项。
+- 窗口默认 620×620，列表与底栏按钮跟着 Anchor 走。
+
 ### 0.13.40（2026-12-17）
 
 **新增「截屏历史面板」：整面墙的缩略图，能看、能删单条、能筛。**
