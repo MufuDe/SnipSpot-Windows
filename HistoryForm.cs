@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Diagnostics;
+using System.Drawing.Imaging;
 using System.Windows.Forms;
 
 namespace SnipSpot
@@ -91,6 +92,8 @@ namespace SnipSpot
             list.ShowItemToolTips = true;
             list.DoubleClick += (s, e) => { if (SelectedPath() is string p) onPin?.Invoke(p); };
             list.MouseUp += List_MouseUp;
+            list.MouseMove += List_MouseMove;
+            list.MouseLeave += (s2, e2) => HidePreview();
             list.AllowDrop = true;
             list.ItemDrag += List_ItemDrag;
             list.DragEnter += List_DragEnter;
@@ -132,6 +135,7 @@ namespace SnipSpot
             orphanButton.Click += (s, e) => CleanOrphans();
             Controls.Add(orphanButton);
 
+            SetupPreview();
             DarkUi.Apply(this);
             Load += (s, e) => Reload();
         }
@@ -144,6 +148,69 @@ namespace SnipSpot
         }
 
         /// <summary>按当前筛选重排列表（缩略图每次重读，历史回写后不会显示旧图）</summary>
+        // ---- 悬停预览：停在某张上 0.8 秒弹大图，最大不超过屏幕 70% ----
+        readonly Form previewForm = new Form();
+        readonly PictureBox previewBox = new PictureBox();
+        readonly System.Windows.Forms.Timer previewTimer = new System.Windows.Forms.Timer { Interval = 800 };
+        string previewPath;
+
+        void SetupPreview()
+        {
+            previewForm.FormBorderStyle = FormBorderStyle.None;
+            previewForm.StartPosition = FormStartPosition.Manual;
+            previewForm.ShowInTaskbar = false;
+            previewForm.TopMost = true;
+            previewForm.BackColor = Color.Black;
+            previewBox.SizeMode = PictureBoxSizeMode.Zoom;
+            previewBox.Dock = DockStyle.Fill;
+            previewBox.BackColor = Color.Black;
+            previewForm.Controls.Add(previewBox);
+            previewTimer.Tick += (s, e) => { previewTimer.Stop(); ShowPreview(previewPath); };
+        }
+
+        void List_MouseMove(object sender, MouseEventArgs e)
+        {
+            var hit = list.GetItemAt(e.X, e.Y);
+            var path = hit == null ? null : (pathOf.TryGetValue(hit.Name, out var p) ? p : null);
+            if (path == previewPath) return;
+            previewPath = path;
+            previewTimer.Stop();
+            HidePreview();
+            if (path != null) previewTimer.Start();
+        }
+
+        void ShowPreview(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            try
+            {
+                var img = Image.FromFile(path);
+                var scr = Screen.FromControl(this).WorkingArea;
+                double maxW = scr.Width * 0.7, maxH = scr.Height * 0.7;
+                double k = Math.Min(1.0, Math.Min(maxW / img.Width, maxH / img.Height));
+                int w = Math.Max(80, (int)(img.Width * k)), h = Math.Max(60, (int)(img.Height * k));
+                previewBox.Image = img;
+                var pos = Cursor.Position;
+                int x = pos.X + 22, y = pos.Y - h - 22;
+                if (x + w > scr.Right) x = pos.X - w - 22;
+                if (y < scr.Top) y = pos.Y + 22;
+                previewForm.Bounds = new Rectangle(x, y, w, h);
+                previewForm.Show();
+                previewForm.BringToFront();
+            }
+            catch (Exception ex) { CrashLog.Report("预览截屏", ex, false); }
+        }
+
+        void HidePreview()
+        {
+            previewTimer.Stop();
+            if (!previewForm.Visible) return;
+            previewForm.Hide();
+            var old = previewBox.Image;
+            previewBox.Image = null;
+            old?.Dispose();
+        }
+
         public void Reload()
         {
             thumbs.Images.Clear();
@@ -448,6 +515,56 @@ namespace SnipSpot
             catch (Exception ex) { CrashLog.Report("删除历史", ex, true); }
         }
 
+        /// <summary>重新压缩成 JPEG（质量 80）：变小才替换，原图备份与贴图记录跟着改名</summary>
+        void Recompress(string path)
+        {
+            try
+            {
+                long before = new FileInfo(path).Length;
+                string baseName = Path.GetFileNameWithoutExtension(path);
+                string dst = Path.Combine(Config.HistoryDir, baseName + ".jpg");
+                int i = 1;
+                while (File.Exists(dst) && !string.Equals(dst, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    dst = Path.Combine(Config.HistoryDir, baseName + "-" + i + ".jpg");
+                    i++;
+                }
+                var codec = ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+                var ps = new EncoderParameters(1);
+                ps.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 80L);
+                if (codec == null) { MessageBox.Show("这台机器上没有 JPEG 编码器。", "重新压缩"); return; }
+                using (var img = Image.FromFile(path))
+                    img.Save(dst, codec, ps);
+
+                long after = new FileInfo(dst).Length;
+                if (after >= before)
+                {
+                    File.Delete(dst);
+                    MessageBox.Show("压完没变小（" + before + " → " + after + " 字节），保持原样。", "重新压缩");
+                    return;
+                }
+                // 原图备份跟着改名，否则会变成孤立备份
+                string bOld = Path.Combine(Config.OriginalsDir, Path.GetFileName(path));
+                string bNew = Path.Combine(Config.OriginalsDir, Path.GetFileName(dst));
+                if (File.Exists(bOld))
+                {
+                    if (File.Exists(bNew)) File.Delete(bNew);
+                    File.Move(bOld, bNew);
+                }
+                // 「最近捕获」里的路径改到新文件上，贴图位置记忆不丢
+                var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+                if (rec != null) rec.Path = dst;
+                Config.Save();
+                File.Delete(path);
+                CrashLog.Note("重新压缩 " + Path.GetFileName(path) + " → " + Path.GetFileName(dst)
+                              + "（" + before + " → " + after + " 字节）");
+                MessageBox.Show("省了 " + ((before - after) / 1024.0).ToString("0") + " KB。", "重新压缩");
+                Reload();
+                onChanged?.Invoke();
+            }
+            catch (Exception ex) { CrashLog.Report("重新压缩", ex, true); }
+        }
+
         /// <summary>反选：选中的取消、没选中的选中</summary>
         void InvertSelection()
         {
@@ -515,6 +632,7 @@ namespace SnipSpot
                         File.Copy(f, dst, false);
                     else
                         using (var img = Image.FromFile(f)) img.Save(dst, System.Drawing.Imaging.ImageFormat.Png);
+                    Config.RecordRecent(dst, 0, 0, 1f);   // 不登记的话列表里根本不会出现
                     n++;
                 }
                 catch (Exception ex) { CrashLog.Report("拖入截屏", ex, false); }
@@ -539,6 +657,25 @@ namespace SnipSpot
             var backup = Path.Combine(Config.OriginalsDir, Path.GetFileName(path));
             var menu = new ContextMenuStrip();
             menu.Items.Add("反选（Ctrl+I）", null, (s2, e2) => InvertSelection());
+            menu.Items.Add("拷贝文件路径", null, (s2, e2) =>
+            {
+                try
+                {
+                    Clipboard.SetText(path);
+                    CrashLog.Note("面板拷贝路径");
+                }
+                catch (Exception ex) { CrashLog.Report("拷贝路径", ex, false); }
+            });
+            if (Path.GetExtension(path).ToLowerInvariant() == ".png")
+            {
+                var pack = new ToolStripMenuItem("重新压缩");
+                pack.DropDownItems.Add("转成 JPEG（质量 80）", null, (s2, e2) => Recompress(path));
+                menu.Items.Add(pack);
+            }
+            else
+            {
+                menu.Items.Add(new ToolStripMenuItem("已是压缩格式，不再重新压缩") { Enabled = false });
+            }
             menu.Items.Add(new ToolStripSeparator());
             // 选中的整批活儿放最上面
             int selCount = list.SelectedItems.Count;
