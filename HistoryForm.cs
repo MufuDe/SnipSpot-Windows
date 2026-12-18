@@ -195,34 +195,11 @@ namespace SnipSpot
         /// <summary>改清理规则：先按新规则算预览，确认后才真删</summary>
         void CleanupPolicy()
         {
-            using (var dlg = new CleanupPolicyDialog())
+            int n = CleanupPolicyRunner.Run(this);
+            if (n >= 0)
             {
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                Config.HistoryMax = dlg.MaxCount;
-                Config.HistoryMaxMB = dlg.MaxMB;
-                Config.HistoryKeepDays = dlg.KeepDays;
-                Config.ProtectTagged = dlg.ProtectTagged;
-                Config.Save();
-
-                var plan = Config.PrunePlan(out var bytes);
-                if (plan.Count == 0)
-                {
-                    MessageBox.Show(this, "按这套规则，现在没有需要清理的（0 张）。", "历史清理规则",
-                                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    Reload();
-                    return;
-                }
-                var msg = "按这套规则会删 " + plan.Count + " 张 · " + KBText(bytes) + "。\n\n" +
-                          (Config.ProtectTagged ? "带标签的图已跳过，不会被删。" : "注意：当前没开「带标签保护」，带标签的图也可能被删。") +
-                          "\n删掉之后不能恢复（原始备份还在的话另算），要真删吗？";
-                if (MessageBox.Show(this, msg, "历史清理规则", MessageBoxButtons.OKCancel,
-                                    MessageBoxIcon.Warning) != DialogResult.OK) return;
-
-                int n = Config.Prune();
                 onChanged?.Invoke();
                 Reload();
-                MessageBox.Show(this, "已删 " + n + " 张 · " + KBText(bytes) + "。", "历史清理规则",
-                                MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 

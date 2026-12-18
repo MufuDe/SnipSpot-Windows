@@ -321,11 +321,15 @@ namespace SnipSpot
         readonly NumericUpDown sizeMB = new NumericUpDown();
         readonly NumericUpDown days = new NumericUpDown();
         readonly CheckBox protect = new CheckBox();
+        readonly CheckBox auto = new CheckBox();
+        readonly NumericUpDown hours = new NumericUpDown();
 
         public int MaxCount => (int)count.Value;
         public int MaxMB => (int)sizeMB.Value;
         public int KeepDays => (int)days.Value;
         public bool ProtectTagged => protect.Checked;
+        public bool AutoPrune => auto.Checked;
+        public int PruneHours => (int)hours.Value;
 
         public CleanupPolicyDialog()
         {
@@ -335,7 +339,7 @@ namespace SnipSpot
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(440, 232);
+            ClientSize = new Size(440, 320);
 
             var hint = new Label
             {
@@ -381,16 +385,85 @@ namespace SnipSpot
             protect.Checked = Config.ProtectTagged;
             Controls.Add(protect);
 
-            var ok = new Button { Text = "预览并清理", Location = new Point(200, 192), Size = new Size(110, 28) };
+            auto.Text = "每隔";
+            auto.Location = new Point(16, 184);
+            auto.Size = new Size(56, 24);
+            auto.Checked = Config.AutoPrune;
+            Controls.Add(auto);
+            hours.Location = new Point(74, 184);
+            hours.Size = new Size(60, 24);
+            hours.Minimum = 0;
+            hours.Maximum = 720;
+            hours.Value = Math.Max(0, Math.Min(720, Config.PruneHours));
+            Controls.Add(hours);
+            Controls.Add(new Label
+            {
+                Text = "小时自动按上面的规则清一次（0 = 不跑）",
+                Location = new Point(142, 186),
+                Size = new Size(282, 22),
+                TextAlign = ContentAlignment.MiddleLeft
+            });
+
+            var last = new Label
+            {
+                Text = Config.PruneSummary(),
+                Location = new Point(16, 214),
+                Size = new Size(408, 20),
+                ForeColor = DarkUi.MutedFg
+            };
+            Controls.Add(last);
+
+            var ok = new Button { Text = "预览并清理", Location = new Point(200, 280), Size = new Size(110, 28) };
             ok.Click += (s2, e2) => { DialogResult = DialogResult.OK; Close(); };
             Controls.Add(ok);
-            var cancel = new Button { Text = "取消", Location = new Point(324, 192), Size = new Size(84, 28) };
+            var cancel = new Button { Text = "取消", Location = new Point(324, 280), Size = new Size(84, 28) };
             cancel.Click += (s2, e2) => { DialogResult = DialogResult.Cancel; Close(); };
             Controls.Add(cancel);
 
             AcceptButton = ok;
             CancelButton = cancel;
             DarkUi.Apply(this);
+        }
+    }
+
+    /// <summary>「清理规则…」的完整流程：改规则 → 预览 → 确认 → 真删。历史面板和设置里共用一份。</summary>
+    public static class CleanupPolicyRunner
+    {
+        /// <summary>返回删掉的张数（取消或没东西可删都是 0）</summary>
+        public static int Run(IWin32Window owner)
+        {
+            using (var dlg = new CleanupPolicyDialog())
+            {
+                if (dlg.ShowDialog(owner) != DialogResult.OK) return 0;
+                Config.HistoryMax = dlg.MaxCount;
+                Config.HistoryMaxMB = dlg.MaxMB;
+                Config.HistoryKeepDays = dlg.KeepDays;
+                Config.ProtectTagged = dlg.ProtectTagged;
+                Config.AutoPrune = dlg.AutoPrune;
+                Config.PruneHours = dlg.PruneHours;
+                Config.Save();
+
+                var plan = Config.PrunePlan(out var bytes);
+                if (plan.Count == 0)
+                {
+                    MessageBox.Show(owner, "按这套规则，现在没有需要清理的（0 张）。", "历史清理规则",
+                                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return 0;
+                }
+                var msg = "按这套规则会删 " + plan.Count + " 张。\n\n" +
+                          (Config.ProtectTagged ? "带标签的图已跳过，不会被删。" : "注意：当前没开「带标签保护」，带标签的图也可能被删。") +
+                          "\n删掉之后不能恢复（原始备份还在的话另算），要真删吗？";
+                if (MessageBox.Show(owner, msg, "历史清理规则", MessageBoxButtons.OKCancel,
+                                    MessageBoxIcon.Warning) != DialogResult.OK) return 0;
+
+                int n = Config.Prune();
+                Config.LastPruneAt = DateTime.Now;
+                Config.LastPruneCount = n;
+                Config.Save();
+                MessageBox.Show(owner, "已删 " + n + " 张。", "历史清理规则",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return n;
+            }
         }
     }
 }
