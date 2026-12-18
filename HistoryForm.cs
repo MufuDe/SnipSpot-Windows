@@ -54,10 +54,13 @@ namespace SnipSpot
         readonly Dictionary<string, RowMeta> rowOf = new Dictionary<string, RowMeta>();
         static readonly Font RowNameFont = new Font("Microsoft YaHei UI", 9f);
         static readonly Font RowChipFont = new Font("Microsoft YaHei UI", 8f);
-        static readonly Color RowSelBg = Color.FromArgb(214, 230, 251);
-        static readonly Color RowSelEdge = Color.FromArgb(140, 180, 240);
-        static readonly Color RowText = Color.FromArgb(40, 42, 48);
-        static readonly Color RowEditText = Color.FromArgb(176, 106, 16);
+        // 历史面板整体是深色的，列表也跟着走：底色 FieldBg，选中铺一层蓝，文字用浅色
+        static readonly Color RowBg = DarkUi.FieldBg;
+        static readonly Color RowSelBg = Color.FromArgb(37, 73, 112);
+        static readonly Color RowSelEdge = Color.FromArgb(88, 122, 176);
+        static readonly Color RowText = Color.FromArgb(226, 228, 234);
+        static readonly Color RowEditText = Color.FromArgb(243, 190, 95);
+        static readonly Color RowShotEdge = Color.FromArgb(70, 72, 80);
 
         public HistoryForm(Action<string> pin, Action<string> pinOriginal, Action<string> replaceOriginal, Action changed)
         {
@@ -144,6 +147,9 @@ namespace SnipSpot
             list.OwnerDraw = true;
             list.DrawItem += List_DrawItem;
             list.Font = RowNameFont;
+            list.BackColor = RowBg;
+            list.ForeColor = DarkUi.TextFg;
+            list.HandleCreated += (s2, e2) => Native.DarkenWindow(list.Handle);
             list.DoubleClick += (s, e) => { if (SelectedPath() is string p) onPin?.Invoke(p); };
             list.MouseUp += List_MouseUp;
             list.MouseMove += List_MouseMove;
@@ -506,7 +512,7 @@ namespace SnipSpot
                         var thumb = new Bitmap(96, 84);
                         using (var g = Graphics.FromImage(thumb))
                         {
-                            g.Clear(Color.White);
+                            g.Clear(Color.Transparent);
                             double k = Math.Min(96.0 / src.Width, 64.0 / src.Height);
                             int w = Math.Max(1, (int)Math.Round(src.Width * k));
                             int h = Math.Max(1, (int)Math.Round(src.Height * k));
@@ -641,7 +647,7 @@ namespace SnipSpot
 
                 var g = e.Graphics;
                 bool sel = e.Item.Selected;
-                using (var back = new SolidBrush(sel ? RowSelBg : Color.White))
+                using (var back = new SolidBrush(sel ? RowSelBg : RowBg))
                     g.FillRectangle(back, b);
                 if (sel)
                     using (var pen = new Pen(RowSelEdge))
@@ -656,7 +662,7 @@ namespace SnipSpot
                     var img = thumbs.Images[e.Item.Name];
                     g.DrawImage(img, new Rectangle(ix, iy, iw, ih));
                 }
-                using (var edge = new Pen(Color.FromArgb(226, 227, 231)))
+                using (var edge = new Pen(RowShotEdge))
                     g.DrawRectangle(edge, ix, iy, iw - 1, shot - 1);
 
                 // 彩色标签块：左对齐排在缩略图下方那条空行里，放不下就省略成「+N」
@@ -683,10 +689,10 @@ namespace SnipSpot
                     int cw = Math.Min(sz.Width + 12, Math.Max(18, right - cx));
                     if (cw >= 18)
                     {
-                        using (var back = new SolidBrush(Color.FromArgb(24, 120, 120, 130)))
+                        using (var back = new SolidBrush(Color.FromArgb(26, 235, 235, 240)))
                             FillRound(g, new Rectangle(cx, cy, cw, chipH), 8, back);
                         TextRenderer.DrawText(g, more, RowChipFont, new Rectangle(cx, cy, cw, chipH),
-                            Color.FromArgb(110, 112, 120),
+                            DarkUi.MutedFg,
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
                             | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
                     }
@@ -711,14 +717,24 @@ namespace SnipSpot
             }
         }
 
-        /// <summary>一个标签小色块：同色底 16% + 同色字（跟 mac 行尾一致）</summary>
+        /// <summary>一个标签小色块：同色底 26% + 提亮后的同色字（深色底上 16% 会糊掉）</summary>
         static void DrawChip(Graphics g, Rectangle r, string tag, Color tint)
         {
-            using (var back = new SolidBrush(Color.FromArgb(41, tint)))
+            using (var back = new SolidBrush(Color.FromArgb(66, tint)))
                 FillRound(g, r, 8, back);
-            TextRenderer.DrawText(g, tag, RowChipFont, r, tint,
+            TextRenderer.DrawText(g, tag, RowChipFont, r, Lighten(tint, 0.45),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
                 | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        /// <summary>往白色方向提亮，深色背景上彩色小字要亮一点才立得住</summary>
+        static Color Lighten(Color c, double f)
+        {
+            f = Math.Max(0, Math.Min(1, f));
+            return Color.FromArgb(c.A,
+                (int)Math.Round(c.R + (255 - c.R) * f),
+                (int)Math.Round(c.G + (255 - c.G) * f),
+                (int)Math.Round(c.B + (255 - c.B) * f));
         }
 
         static void FillRound(Graphics g, Rectangle r, int radius, Brush brush)

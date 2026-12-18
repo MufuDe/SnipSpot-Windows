@@ -24,6 +24,16 @@ static class Native
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int index);
 
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    static extern int SetWindowTheme(IntPtr hWnd, string subApp, string subIdList);
+
+    /// <summary>让列表的滚动条/组头走系统深色主题（Win10 1809+ 有效；老系统设了也只是没效果）</summary>
+    public static void DarkenWindow(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return;
+        try { SetWindowTheme(h, "DarkMode_Explorer", null); } catch (Exception) { }
+    }
+
     public const int SM_XVIRTUALSCREEN = 76;
     public const int SM_YVIRTUALSCREEN = 77;
     public const int SM_CXVIRTUALSCREEN = 78;
