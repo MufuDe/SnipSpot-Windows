@@ -495,9 +495,14 @@ namespace SnipSpot
             if (idx == 1) shown = all.Where(r => !r.Edited);
             else if (idx == 2) shown = all.Where(r => r.Edited);
 
-            // 搜索：#标签 / 1920x1080 / 普通词（文件名、日期）
+            // 搜索：#标签 / 1920x1080 / 普通词（文件名、日期）；空格拆词，全部命中才留下
             var q = searchBox.Text.Trim();
-            if (q.Length > 0) shown = shown.Where(r => MatchesQuery(r, q));
+            if (q.Length > 0)
+            {
+                var tokens = q.Split(new[] { ' ', '\t', '\u3000' }, StringSplitOptions.RemoveEmptyEntries);
+                if (tokens.Length > 0)
+                    shown = shown.Where(r => tokens.All(t => MatchesQuery(r, t)));
+            }
             if (tagFilters.Count > 0)
             {
                 var need = new HashSet<string>(tagFilters);
