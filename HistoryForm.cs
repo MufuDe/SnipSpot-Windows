@@ -19,11 +19,13 @@ namespace SnipSpot
     {
         readonly ComboBox filterBox = new ComboBox();
         readonly TextBox searchBox = new TextBox();
+        readonly Panel searchHost = new Panel();
         bool refreshing;
         readonly Label countLabel = new Label();
         readonly Label emptyLabel = new Label();
         readonly ComboBox sortBox = new ComboBox();
         readonly Button tagFilterBtn = new Button();
+        readonly Button tagManageBtn = new Button();
         readonly List<string> tagOptionList = new List<string>();
         /// <summary>标签筛选（多个取交集，同时带这几个标签才留下）</summary>
         HashSet<string> tagFilters = new HashSet<string>(Config.HistoryTags);
@@ -98,7 +100,17 @@ namespace SnipSpot
                 Config.Save();
                 Reload();
             };
-            Controls.Add(searchBox);
+            searchHost.Location = searchBox.Location;
+            searchHost.Size = new Size(searchBox.Width, 24);
+            searchHost.BackColor = DarkUi.FieldBg;
+            searchBox.BorderStyle = BorderStyle.None;
+            searchBox.BackColor = DarkUi.FieldBg;
+            searchBox.ForeColor = DarkUi.TextFg;
+            searchBox.Location = new Point(8, 4);
+            searchBox.Size = new Size(searchHost.Width - 14, 17);
+            searchHost.Controls.Add(searchBox);
+            Controls.Add(searchHost);
+            Round(searchHost, 6);
 
             countLabel.AutoSize = true;
             countLabel.Location = new Point(306, 18);
@@ -121,15 +133,12 @@ namespace SnipSpot
             tagFilterBtn.FlatStyle = FlatStyle.Flat;
             tagFilterBtn.Click += (s2, e2) => ShowTagPicker();
             Controls.Add(tagFilterBtn);
-            var tagManage = new Button
-            {
-                Text = "管理…",
-                Location = new Point(202, 44),
-                Size = new Size(64, 24),
-                FlatStyle = FlatStyle.Flat
-            };
-            tagManage.Click += (s2, e2) => ManageTags();
-            Controls.Add(tagManage);
+            tagManageBtn.Text = "管理…";
+            tagManageBtn.Location = new Point(202, 44);
+            tagManageBtn.Size = new Size(64, 24);
+            tagManageBtn.FlatStyle = FlatStyle.Flat;
+            tagManageBtn.Click += (s2, e2) => ManageTags();
+            Controls.Add(tagManageBtn);
 
             dayJumpBtn.Text = "跳到日期…";
             dayJumpBtn.Location = new Point(274, 44);
@@ -241,7 +250,60 @@ namespace SnipSpot
 
             SetupPreview();
             DarkUi.Apply(this);
+            StyleTopBar();
             Load += (s, e) => Reload();
+        }
+
+        /// <summary>顶栏那排控件收边：统一成「实心深灰块 + 圆角 + 无边框」，跟深色列表一个色系</summary>
+        void StyleTopBar()
+        {
+            // DarkUi.Apply 会把 TextBox 的边框又刷回 FixedSingle，这里盖回来
+            searchBox.BorderStyle = BorderStyle.None;
+            searchBox.BackColor = DarkUi.FieldBg;
+            searchBox.ForeColor = DarkUi.TextFg;
+
+            // 两个下拉：FlatStyle.Flat + 深色底（下拉箭头还是系统的，别用 Region 切，切了会啃掉箭头）
+            foreach (var cb in new[] { filterBox, sortBox })
+            {
+                cb.FlatStyle = FlatStyle.Flat;
+                cb.BackColor = DarkUi.FieldBg;
+                cb.ForeColor = DarkUi.TextFg;
+            }
+
+            // 顶部三个按钮：跟下拉同色、无边框、圆角
+            foreach (var b in new[] { tagFilterBtn, tagManageBtn, dayJumpBtn })
+            {
+                if (b == null) continue;
+                b.FlatStyle = FlatStyle.Flat;
+                b.FlatAppearance.BorderSize = 0;
+                b.BackColor = DarkUi.FieldBg;
+                b.ForeColor = DarkUi.LabelFg;
+                b.Cursor = Cursors.Hand;
+                Round(b, 6);
+            }
+        }
+
+        /// <summary>把控件裁成圆角（WinForms 没有圆角属性，只能给 Region）</summary>
+        static void Round(Control c, int r)
+        {
+            void apply()
+            {
+                if (c.Width <= 2 * r || c.Height <= 2 * r) return;
+                using (var path = new GraphicsPath())
+                {
+                    int d = r * 2;
+                    path.AddArc(0, 0, d, d, 180, 90);
+                    path.AddArc(c.Width - d, 0, d, d, 270, 90);
+                    path.AddArc(c.Width - d, c.Height - d, d, d, 0, 90);
+                    path.AddArc(0, c.Height - d, d, d, 90, 90);
+                    path.CloseFigure();
+                    var old = c.Region;
+                    c.Region = new Region(path);
+                    old?.Dispose();
+                }
+            }
+            apply();
+            c.SizeChanged += (s2, e2) => apply();
         }
 
         /// <summary>改清理规则：先按新规则算预览，确认后才真删</summary>
