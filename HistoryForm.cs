@@ -45,15 +45,27 @@ namespace SnipSpot
 
             filterBox.DropDownStyle = ComboBoxStyle.DropDownList;
             filterBox.Items.AddRange(new object[] { "全部", "原图", "已标注" });
-            filterBox.SelectedIndex = 0;
+            filterBox.SelectedIndex = Math.Max(0, Math.Min(2, Config.HistoryFilter));
             filterBox.Location = new Point(16, 14);
             filterBox.Size = new Size(110, 24);
-            filterBox.SelectedIndexChanged += (s, e) => { if (!refreshing) Reload(); };
+            filterBox.SelectedIndexChanged += (s, e) =>
+            {
+                if (refreshing) return;
+                Config.HistoryFilter = filterBox.SelectedIndex;
+                Config.Save();
+                Reload();
+            };
             Controls.Add(filterBox);
 
             searchBox.Location = new Point(136, 14);
             searchBox.Size = new Size(160, 24);
-            searchBox.TextChanged += (s, e) => Reload();
+            searchBox.Text = Config.HistorySearch ?? "";
+            searchBox.TextChanged += (s, e) =>
+            {
+                Config.HistorySearch = searchBox.Text;
+                Config.Save();
+                Reload();
+            };
             Controls.Add(searchBox);
 
             countLabel.AutoSize = true;
@@ -347,8 +359,8 @@ namespace SnipSpot
             int n = 0;
             foreach (var p in paths) if (DeleteOneFile(p)) n++;
             CrashLog.Note("面板批量删除 " + n + " 条截屏");
-            onChanged?.Invoke();
             Reload();
+            onChanged?.Invoke();
         }
 
         bool DeleteOneFile(string path)
@@ -374,8 +386,8 @@ namespace SnipSpot
                 Config.Recents.RemoveAll(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
                 Config.Save();
                 CrashLog.Note("面板删除历史 · " + Path.GetFileName(path));
-                onChanged?.Invoke();
                 Reload();
+                onChanged?.Invoke();
                 return;
             }
             catch (Exception ex) { CrashLog.Report("删除历史", ex, true); }
@@ -414,6 +426,7 @@ namespace SnipSpot
                 {
                     onReplaceOriginal?.Invoke(path);
                     Reload();
+                    onChanged?.Invoke();
                 });
             }
             menu.Items.Add(new ToolStripSeparator());
