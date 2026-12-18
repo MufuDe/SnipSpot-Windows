@@ -18,6 +18,9 @@ class CaptureForm : Form
 
     /// <summary>设置后：框完不进编辑，直接把图交出去（OCR 用）</summary>
     public static Action<Bitmap, Rectangle> OnCommit;
+
+    /// <summary>框完就交出去的场景（OCR / 录制）想换掉底部的提示文案，就写这里</summary>
+    public static string HandoffHint;
     /// <summary>「捕获上次区域」用：预先框好这块（屏幕绝对坐标），跳过框选</summary>
     public static Rectangle PresetAbsolute = Rectangle.Empty;
 
@@ -185,6 +188,7 @@ class CaptureForm : Form
         if (Open.Count == 0)
         {
             OnCommit = null;
+            HandoffHint = null;
             // 编辑贴图时中途关掉（Esc）：按原样贴回去，不能把贴图弄丢
             if (EditDone != null)
             {
@@ -276,11 +280,11 @@ class CaptureForm : Form
 
     void DrawHint(Graphics g)
     {
-        var text = hoverMode == HoverMode.Window
+        var text = HandoffHint ?? (hoverMode == HoverMode.Window
             ? "悬停选中窗口，单击即截 · 按住拖动可自由框选 · Tab 切换模式 · Esc 取消"
             : hoverMode == HoverMode.Display
                 ? "单击截整个屏幕 · 按住拖动可自由框选 · Tab 切换模式 · Esc 取消"
-                : "拖动框选区域 · Tab 切到窗口识别 · Esc 取消 · 松开后进入标注";
+                : "拖动框选区域 · Tab 切到窗口识别 · Esc 取消 · 松开后进入标注");
         using var font = new Font("Microsoft YaHei UI", 12f, GraphicsUnit.Pixel);
         var size = g.MeasureString(text, font);
         var r = new RectangleF((Width - size.Width) / 2f - 12, 28, size.Width + 24, size.Height + 10);

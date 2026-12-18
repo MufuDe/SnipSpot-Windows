@@ -20,6 +20,7 @@ static class OcrTool
         CaptureForm.OneShotCopy = false;
         CaptureForm.OneShotSave = false;
         CaptureForm.Toast = null;
+        CaptureForm.HandoffHint = "单击高亮窗口即识别文字 / 二维码 · 按住拖动可自由框选 · Tab 切换模式 · Esc 取消";
         CaptureForm.OnCommit = (bmp, region) =>
         {
             try { Run(bmp); }
