@@ -573,6 +573,7 @@ namespace SnipSpot
             {
                 string tt = t;
                 var it = new ToolStripMenuItem(tt) { CheckOnClick = false, Checked = tagFilters.Contains(tt) };
+                it.Image = TagColors.Dot(tt);
                 it.Click += (s2, e2) =>
                 {
                     if (!tagFilters.Remove(tt)) tagFilters.Add(tt);
@@ -1110,14 +1111,29 @@ namespace SnipSpot
                 return;
             }
             string from, to;
+            int picked;
             using (var dlg = new TagAdminDialog(counts.Select(c => (c.Tag, c.Count)).ToList()))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 from = dlg.OldTag;
                 to = dlg.NewTag;
+                picked = dlg.PickedIndex;
             }
-            if (string.IsNullOrEmpty(from) || string.IsNullOrWhiteSpace(to) || to.Trim() == from) return;
-            string target = to.Trim();
+            if (string.IsNullOrEmpty(from)) return;
+            string target = string.IsNullOrWhiteSpace(to) ? from : to.Trim();
+
+            // 颜色：改名就跟着搬过去（目标已有自己的色则不覆盖），再套用户刚点的色
+            TagColors.MoveIndex(from, target);
+            if (picked == -1) TagColors.SetIndex(target, -1);
+            else if (picked >= 0) TagColors.SetIndex(target, picked);
+
+            if (target == from)
+            {
+                CrashLog.Note("面板管理标签 · 只改了颜色 " + TagColors.Describe(target));
+                Reload();
+                onChanged?.Invoke();
+                return;
+            }
             int n = 0;
             foreach (var rec in Config.Recents)
             {
