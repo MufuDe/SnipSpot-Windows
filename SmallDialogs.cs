@@ -198,4 +198,69 @@ namespace SnipSpot
             else { b.Text = tag; b.ForeColor = DarkUi.MutedFg; }
         }
     }
+
+    /// <summary>管理标签：列出标签与条数，选一个改名（改成已有名字即合并）</summary>
+    public class TagAdminDialog : Form
+    {
+        readonly ComboBox tagList = new ComboBox();
+        readonly TextBox newName = new TextBox();
+        readonly List<(string Tag, int Count)> items;
+
+        public string OldTag
+        {
+            get
+            {
+                int i = tagList.SelectedIndex;
+                return i >= 0 && i < items.Count ? items[i].Tag : null;
+            }
+        }
+        public string NewTag => newName.Text;
+
+        public TagAdminDialog(List<(string Tag, int Count)> counts)
+        {
+            items = counts;
+            Text = "管理标签（共 " + counts.Count + " 个）";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            ClientSize = new Size(392, 190);
+
+            var hint = new Label
+            {
+                Text = "选一个标签、改名保存即全局替换；改成已存在的名字就是合并。",
+                Location = new Point(16, 10),
+                Size = new Size(360, 34)
+            };
+            Controls.Add(hint);
+
+            tagList.DropDownStyle = ComboBoxStyle.DropDownList;
+            tagList.Location = new Point(16, 48);
+            tagList.Size = new Size(360, 24);
+            foreach (var c in counts) tagList.Items.Add(c.Tag + "   （" + c.Count + " 条）");
+            tagList.SelectedIndexChanged += (s2, e2) =>
+            {
+                if (tagList.SelectedIndex >= 0) newName.Text = items[tagList.SelectedIndex].Tag;
+            };
+            Controls.Add(tagList);
+
+            newName.Location = new Point(16, 84);
+            newName.Size = new Size(360, 24);
+            newName.PlaceholderText = "改成…（留空不改）";
+            if (counts.Count > 0) newName.Text = counts[0].Tag;
+            Controls.Add(newName);
+
+            var ok = new Button { Text = "改名", Location = new Point(212, 124), Size = new Size(80, 28) };
+            ok.Click += (s2, e2) => { DialogResult = DialogResult.OK; Close(); };
+            Controls.Add(ok);
+            var cancel = new Button { Text = "取消", Location = new Point(296, 124), Size = new Size(80, 28) };
+            cancel.Click += (s2, e2) => { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(cancel);
+
+            AcceptButton = ok;
+            CancelButton = cancel;
+            DarkUi.Apply(this);
+        }
+    }
 }
