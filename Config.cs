@@ -527,6 +527,19 @@ static class SaveDir
         catch (Exception) { }
     }
 
+    /// <summary>直接记一个目录（选完文件夹的场合用）</summary>
+    public static void NoteDir(string dir)
+    {
+        if (!Config.RememberSaveDir || string.IsNullOrEmpty(dir)) return;
+        try
+        {
+            if (!Directory.Exists(dir)) return;
+            Config.LastSaveDir = dir;
+            Config.Save();
+        }
+        catch (Exception) { }
+    }
+
     public static void Note(string fileName)
     {
         if (!Config.RememberSaveDir || string.IsNullOrEmpty(fileName)) return;

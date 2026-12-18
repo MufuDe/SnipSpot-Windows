@@ -755,6 +755,66 @@ namespace SnipSpot
                             "拼长图", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
+        /// <summary>按天出 PDF：一天一个文件、每页一张图</summary>
+        void ExportDayPdf()
+        {
+            var days = DayExport.Days(SelectedPaths());
+            if (days.Count == 0) return;
+            using (var dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = days.Count > 1
+                    ? "这 " + days.Count + " 天各出一个 PDF，一天一个文件、每页一张图"
+                    : DayTitleOf2(days[0].Key) + " 的 " + days[0].Files.Count + " 张做成一个 PDF";
+                var fallback = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+                dlg.SelectedPath = SaveDir.LastValid ?? fallback;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                int made = 0, pages = 0;
+                foreach (var d in days)
+                {
+                    var dst = UniquePath(dlg.SelectedPath, DayExport.PdfName(d.Key));
+                    int p = 0;
+                    try { p = DayExport.WritePdf(d, dst); }
+                    catch (Exception ex) { CrashLog.Report("按天导出 PDF", ex, false); }
+                    if (p > 0) { made++; pages += p; }
+                    else { try { if (File.Exists(dst)) File.Delete(dst); } catch (Exception) { } }
+                }
+                SaveDir.NoteDir(dlg.SelectedPath);
+                MessageBox.Show(this,
+                    made > 0 ? "出了 " + made + " 个 PDF，共 " + pages + " 页。" : "没生出来，看看这几张还能不能读。",
+                    "按天导出 PDF", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        /// <summary>一整天打包成一个 zip</summary>
+        void ZipDay()
+        {
+            var days = DayExport.Days(SelectedPaths());
+            if (days.Count == 0) return;
+            using (var dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = days.Count > 1
+                    ? "这 " + days.Count + " 天各打一个 zip"
+                    : "把 " + DayTitleOf2(days[0].Key) + " 的 " + days[0].Files.Count + " 张打成一个 zip";
+                var fallback = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+                dlg.SelectedPath = SaveDir.LastValid ?? fallback;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                int made = 0, count = 0;
+                foreach (var d in days)
+                {
+                    var dst = UniquePath(dlg.SelectedPath, DayExport.ZipName(d.Key));
+                    int n = DayExport.WriteZip(d, dst);
+                    if (n > 0) { made++; count += n; }
+                    else { try { if (File.Exists(dst)) File.Delete(dst); } catch (Exception) { } }
+                }
+                SaveDir.NoteDir(dlg.SelectedPath);
+                MessageBox.Show(this,
+                    made > 0 ? "打了 " + made + " 个 zip，共 " + count + " 张。" : "打包失败，看看磁盘权限。",
+                    "整天打包", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
         List<string> SelectedPaths()
         {
             var paths = new List<string>();
@@ -1326,6 +1386,12 @@ namespace SnipSpot
                 menu.Items.Add("复制图片到剪贴板", null, (s2, e2) => CopySelected());
                 menu.Items.Add(new ToolStripSeparator());
             }
+            int dayCount = DayExport.Days(SelectedPaths()).Count;
+            menu.Items.Add(dayCount > 1 ? "按天导出 PDF（" + dayCount + " 天）…" : "把这一天导出成 PDF…",
+                           null, (s2, e2) => ExportDayPdf());
+            menu.Items.Add(dayCount > 1 ? "按天打包 zip（" + dayCount + " 天）…" : "把这一整天打包成 zip…",
+                           null, (s2, e2) => ZipDay());
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("贴回屏幕", null, (s2, e2) => onPin?.Invoke(path));
             if (File.Exists(backup))
             {
