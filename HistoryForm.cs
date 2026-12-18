@@ -700,6 +700,61 @@ namespace SnipSpot
             return "\n" + string.Join("  ", shown);
         }
 
+        /// <summary>多选拼长图：按当前列表顺序竖着拼，说明条 + 8px 间距，超高自动分页</summary>
+        void StitchSelected()
+        {
+            var files = SelectedPaths();
+            if (files.Count < 2) return;
+            var plan = Stitch.Plan(files);
+            var pick = MessageBox.Show(this,
+                "把 " + files.Count + " 张按当前顺序竖着拼起来？\n\n" +
+                "每张上方会加一行「文件名 · 时间」，张间留 8px 白边；单张最高 20000px，"
+                + "按现在的高度会出 " + plan.pages + " 张长图。\n\n"
+                + "「是」放进历史，「否」另存到文件夹。",
+                "拼成一张长图", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (pick == DialogResult.Cancel) return;
+
+            var pages = Stitch.Compose(files);
+            if (pages.Count == 0)
+            {
+                MessageBox.Show(this, "这几张读不出来了。", "拼长图", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (pick == DialogResult.No)
+            {
+                using (var dlg = new FolderBrowserDialog())
+                {
+                    dlg.Description = "长图按 长图-1.png、长图-2.png 存进去";
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    int saved = 0;
+                    for (int i = 0; i < pages.Count; i++)
+                    {
+                        string name = pages.Count > 1 ? "长图-" + (i + 1) + ".png" : "长图.png";
+                        string dst = UniquePath(dlg.SelectedPath, name);
+                        try { pages[i].Save(dst, System.Drawing.Imaging.ImageFormat.Png); saved++; }
+                        catch (Exception ex) { CrashLog.Report("另存长图", ex, false); }
+                    }
+                    MessageBox.Show(this, saved > 0 ? "存了 " + saved + " 张长图。" : "没存成。",
+                                    "拼长图", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            int ok = 0;
+            foreach (var page in pages)
+            {
+                var path = Config.SaveToHistory(page);
+                if (path == null) continue;
+                Config.RecordRecent(path, 0, 0, 1f);   // 不登记的话列表里不会出现
+                ok++;
+            }
+            foreach (var pg in pages) pg.Dispose();
+            Reload();
+            MessageBox.Show(this, ok > 0 ? "拼成 " + ok + " 张长图，已进历史。" : "没拼出来。",
+                            "拼长图", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
         List<string> SelectedPaths()
         {
             var paths = new List<string>();
@@ -1262,6 +1317,7 @@ namespace SnipSpot
             {
                 menu.Items.Add("导出选中的 " + selCount + " 张到文件夹…", null, (s2, e2) => ExportSelected());
                 menu.Items.Add("复制选中的 " + selCount + " 张到剪贴板", null, (s2, e2) => CopySelected());
+                menu.Items.Add("拼成一张长图（" + selCount + " 张）…", null, (s2, e2) => StitchSelected());
                 menu.Items.Add(new ToolStripSeparator());
             }
             else
