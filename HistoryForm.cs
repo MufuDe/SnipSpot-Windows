@@ -580,6 +580,14 @@ namespace SnipSpot
             return candidate;
         }
 
+        /// <summary>这条记录上的标签（逗号 split 去空）</summary>
+        static string[] TagsOf(string path)
+        {
+            var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+            return (rec?.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                    .Select(t => t.Trim()).Where(t => t.Length > 0).ToArray();
+        }
+
         /// <summary>把选中的几张拷进一个文件夹（默认记住上次保存位置）</summary>
         void ExportSelected()
         {
@@ -592,18 +600,56 @@ namespace SnipSpot
                 dlg.SelectedPath = SaveDir.LastValid ?? fallback;
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 var dir = dlg.SelectedPath;
+                bool withManifest, withPrefix;
+                using (var opt = new ExportOptionsDialog(files.Count))
+                {
+                    if (opt.ShowDialog(this) != DialogResult.OK) return;
+                    withManifest = opt.WithManifest;
+                    withPrefix = opt.WithTagPrefix;
+                }
                 int ok = 0;
                 string first = null;
+                var lines = new List<string> { "文件名\t标签\t尺寸\t修改时间" };
                 foreach (var src in files)
                 {
                     try
                     {
-                        var dst = UniquePath(dir, Path.GetFileName(src));
+                        var tags = TagsOf(src);
+                        string name = Path.GetFileName(src);
+                        if (withPrefix && tags.Length > 0)
+                            name = string.Join("_", tags.Select(t => t.Replace("/", "-"))) + "_" + name;
+                        var dst = UniquePath(dir, name);
                         File.Copy(src, dst, false);
                         first = first ?? dst;
                         ok++;
+                        if (withManifest)
+                        {
+                            string size = "-";
+                            DateTime when;
+                            try
+                            {
+                                using (var fs = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                                using (var img = Image.FromStream(fs, false, false))
+                                    size = img.Width + " × " + img.Height;
+                            }
+                            catch (Exception) { }
+                            try { when = File.GetLastWriteTime(src); } catch (Exception) { when = DateTime.Now; }
+                            lines.Add(Path.GetFileName(dst) + "\t" + (tags.Length == 0 ? "-" : string.Join(",", tags))
+                                      + "\t" + size + "\t" + when.ToString("yyyy-MM-dd HH:mm:ss"));
+                        }
                     }
                     catch (Exception ex) { CrashLog.Report("导出截屏", ex, true); }
+                }
+                if (withManifest && ok > 0)
+                {
+                    try
+                    {
+                        File.WriteAllText(UniquePath(dir, "标签清单.txt"),
+                                          string.Join("\r\n", lines) + "\r\n",
+                                          new System.Text.UTF8Encoding(true));   // 带 BOM，Excel 直接认中文
+                        CrashLog.Note("面板导出清单 " + ok + " 行");
+                    }
+                    catch (Exception ex) { CrashLog.Report("导出清单", ex, false); }
                 }
                 if (first != null) SaveDir.Note(first);
                 CrashLog.Note("面板导出 " + ok + "/" + files.Count + " 张 → " + dir);
