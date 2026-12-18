@@ -100,6 +100,8 @@ static class Config
                     case "ocrAutoCopy": OcrAutoCopy = kv[1].Trim() == "1"; break;
                     case "rememberSaveDir": RememberSaveDir = kv[1].Trim() == "1"; break;
                     case "keepOriginals": KeepOriginals = kv[1].Trim() == "1"; break;
+                    case "historyFilter": HistoryFilter = Math.Max(0, Math.Min(2, int.TryParse(kv[1].Trim(), out var hf) ? hf : 0)); break;
+                    case "historySearch": HistorySearch = kv[1]; break;
                     case "lastSaveDir": LastSaveDir = kv[1].Trim(); break;
                     case "ocrPanelRect":
                     {
@@ -173,6 +175,8 @@ static class Config
                 "ocrAutoCopy=" + (OcrAutoCopy ? "1" : "0"),
                 "rememberSaveDir=" + (RememberSaveDir ? "1" : "0"),
                 "keepOriginals=" + (KeepOriginals ? "1" : "0"),
+                "historyFilter=" + HistoryFilter,
+                "historySearch=" + HistorySearch,
                 "lastSaveDir=" + LastSaveDir,
                 OcrPanelRect.Width > 0
                     ? "ocrPanelRect=" + OcrPanelRect.X + "," + OcrPanelRect.Y + "," + OcrPanelRect.Width + "," + OcrPanelRect.Height
@@ -257,6 +261,11 @@ static class Config
         hit.Edited = false;
         Save();
     }
+
+    /// <summary>历史面板上次停在哪个筛选（0 全部 / 1 原图 / 2 已标注）</summary>
+    public static int HistoryFilter { get; set; } = 0;
+    /// <summary>历史面板上次的搜索词（空 = 不过滤）</summary>
+    public static string HistorySearch { get; set; } = "";
 
     /// <summary>原图备份是否永久保留（默认 false：跟着历史裁剪一起清）</summary>
     public static bool KeepOriginals { get; set; } = false;

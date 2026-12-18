@@ -38,6 +38,15 @@ macOS 上那个 [SnipSpot](https://github.com/MufuDe/SnipSpot) 的 Windows 版�
 
 ## 更新记录
 
+### 0.13.43（2026-12-17）
+
+**面板和托盘打通，筛选和搜索词记得住（跟 mac 1.11.27 对齐）。**
+
+- `Config.HistoryFilter`（0 全部 / 1 原图 / 2 已标注）、`Config.HistorySearch`，写 ini 的 `historyFilter=` / `historySearch=`。
+- 面板打开时把上次的筛选和搜索词读回来；切筛选、改搜索词立刻写回并保存。
+- 面板里改动历史（删一条 / 批量删 / 用原图替换）后先 `Reload()` 再 `onChanged`，托盘接的是 `RefreshDynamic()`——菜单里的计数和「最近捕获」立刻同步。
+- 托盘「最近捕获」末尾新增「在历史面板里查看全部…」。
+
 ### 0.13.42（2026-12-17）
 
 **历史面板能把图带走了：批量导出到文件夹、复制到剪贴板。**
