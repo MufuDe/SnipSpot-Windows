@@ -263,4 +263,54 @@ namespace SnipSpot
             DarkUi.Apply(this);
         }
     }
+
+    /// <summary>导出选项：生成标签清单 / 文件名带标签前缀，默认都不勾</summary>
+    public class ExportOptionsDialog : Form
+    {
+        readonly CheckBox manifest = new CheckBox();
+        readonly CheckBox prefix = new CheckBox();
+
+        public bool WithManifest => manifest.Checked;
+        public bool WithTagPrefix => prefix.Checked;
+
+        public ExportOptionsDialog(int count)
+        {
+            Text = count > 1 ? "导出这 " + count + " 张" : "导出这 1 张";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            ClientSize = new Size(420, 140);
+
+            var hint = new Label
+            {
+                Text = "两个都是可选的，不勾就是原样复制。",
+                Location = new Point(16, 12),
+                Size = new Size(388, 20)
+            };
+            Controls.Add(hint);
+
+            manifest.Text = "同目录生成「标签清单.txt」（文件名 · 标签 · 尺寸 · 时间）";
+            manifest.Location = new Point(16, 44);
+            manifest.Size = new Size(388, 24);
+            Controls.Add(manifest);
+
+            prefix.Text = "文件名前面加上标签（多个标签用「_」连）";
+            prefix.Location = new Point(16, 74);
+            prefix.Size = new Size(388, 24);
+            Controls.Add(prefix);
+
+            var ok = new Button { Text = "导出", Location = new Point(240, 106), Size = new Size(80, 26) };
+            ok.Click += (s2, e2) => { DialogResult = DialogResult.OK; Close(); };
+            Controls.Add(ok);
+            var cancel = new Button { Text = "取消", Location = new Point(324, 106), Size = new Size(80, 26) };
+            cancel.Click += (s2, e2) => { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(cancel);
+
+            AcceptButton = ok;
+            CancelButton = cancel;
+            DarkUi.Apply(this);
+        }
+    }
 }
