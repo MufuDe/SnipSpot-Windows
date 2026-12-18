@@ -26,7 +26,7 @@ class SettingsForm : Form
         Controls.Add(title);
         Controls.Add(new Label
         {
-            Text = "版本 0.13.53 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
+            Text = "版本 0.13.54 · 作者 MufuDe · github.com/MufuDe/SnipSpot",
             Location = new Point(20, 48),
             AutoSize = true,
             ForeColor = Color.DimGray
@@ -67,22 +67,15 @@ class SettingsForm : Form
         cbHints.CheckedChanged += (s, e) => { Config.Hints = cbHints.Checked; Config.Save(); };
         Controls.Add(cbHints);
 
-        Controls.Add(new Label
+        var policyBtn = new Button
         {
-            Text = "最近捕获保留张数：",
-            Location = new Point(20, 182),
-            AutoSize = true
-        });
-        var num = new NumericUpDown
-        {
-            Location = new Point(150, 178),
-            Width = 70,
-            Minimum = 10,
-            Maximum = 500,
-            Value = Math.Clamp(Config.HistoryMax, 10, 500)
+            Text = "清理规则…",
+            Location = new Point(20, 176),
+            Size = new Size(110, 26),
+            FlatStyle = FlatStyle.Flat
         };
-        num.ValueChanged += (s, e) => { Config.HistoryMax = (int)num.Value; Config.Save(); Config.Prune(); };
-        Controls.Add(num);
+        policyBtn.Click += (s2, e2) => { CleanupPolicyRunner.Run(this); };
+        Controls.Add(policyBtn);
 
         Controls.Add(new Label
         {

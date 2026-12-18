@@ -11,6 +11,8 @@ class TrayContext : ApplicationContext
     ToolStripMenuItem miPinToggle;
     ToolStripMenuItem miGroup;
     ToolStripMenuItem miClear;
+    ToolStripMenuItem miPruneInfo;
+    System.Windows.Forms.Timer autoPruneTimer;
     ToolStripMenuItem miRecents;
 
     // 热键 id
@@ -50,6 +52,15 @@ class TrayContext : ApplicationContext
         {
             try { tray.Text = msg.Length > 63 ? msg.Substring(0, 63) : msg; } catch (Exception) { }
         };
+
+        // 定时自动清理：启动先按规则跑一次（间隔没到会跳过），之后每 10 分钟醒一次
+        try { Config.AutoPruneTick(); } catch (Exception) { }
+        autoPruneTimer = new System.Windows.Forms.Timer { Interval = 600000 };
+        autoPruneTimer.Tick += (s, e) =>
+        {
+            try { Config.AutoPruneTick(); RefreshDynamic(); } catch (Exception) { }
+        };
+        autoPruneTimer.Start();
 
         hotKeys = new HotKeyWindow(OnHotKey);
         RegisterHotKeys();
@@ -234,6 +245,24 @@ class TrayContext : ApplicationContext
             ShowHistoryPanel();
             historyForm?.SetSort(2);
         }));
+        Add("prunenow", "贴图", Item("现在清理一次…", "", (s, e) =>
+        {
+            var plan = Config.PrunePlan(out var bytes);
+            if (plan.Count == 0)
+            {
+                Balloon("截屏历史", Config.PruneSummary() + "（现在没有要清理的）");
+                return;
+            }
+            var msg = "按当前清理规则会删 " + plan.Count + " 张 · " + KBText(bytes) + "。\n\n" +
+                      (Config.ProtectTagged ? "带标签的图已跳过。" : "注意：没开带标签保护，带标签的也可能被删。") +
+                      "\n删掉不可恢复，要执行吗？";
+            if (MessageBox.Show(msg, "历史清理规则", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            int n = Config.RunAutoPrune();
+            Balloon("截屏历史", "删了 " + n + " 张 · " + KBText(bytes));
+            RefreshDynamic();
+        }));
+        miPruneInfo = new ToolStripMenuItem("") { Enabled = false };
+        Add("pruneinfo", "贴图", miPruneInfo);
 
         // 5. 开关
         var delayMenu = new ToolStripMenuItem("延时捕获");
@@ -285,7 +314,7 @@ class TrayContext : ApplicationContext
             catch (Exception ex) { CrashLog.Report("打开自检", ex, true); }
         }));
         Add("about", "其它", Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.13.53\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.13.54\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         Add("quit", "其它", Item("退出", "", (s, e) => Quit()), true);
     }
@@ -302,6 +331,14 @@ class TrayContext : ApplicationContext
             var n = Config.HistoryCount();
             miClear.Text = n > 0 ? "清空截屏历史（" + n + " 张）" : "清空截屏历史";
         }
+        if (miPruneInfo != null) miPruneInfo.Text = Config.PruneSummary();
+    }
+
+    static string KBText(long bytes)
+    {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.#") + " KB";
+        return (bytes / 1024.0 / 1024.0).ToString("0.#") + " MB";
     }
 
     static ToolStripMenuItem Item(string text, string shortcut, EventHandler onClick)

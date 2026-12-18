@@ -35,6 +35,14 @@ static class Config
     public static int HistoryKeepDays { get; set; } = 0;
     /// <summary>带标签的图不参与条数/大小自动清理</summary>
     public static bool ProtectTagged { get; set; } = true;
+    /// <summary>是否按规则定时自动清理</summary>
+    public static bool AutoPrune { get; set; } = true;
+    /// <summary>自动清理间隔（小时，0 = 不跑）</summary>
+    public static int PruneHours { get; set; } = 6;
+    /// <summary>上次自动清理的时间（MinValue = 从没跑过）</summary>
+    public static DateTime LastPruneAt { get; set; } = DateTime.MinValue;
+    /// <summary>上次自动清理删了几张</summary>
+    public static int LastPruneCount { get; set; }
     public static bool Hints { get; set; } = true;
     public static bool PinTipShown { get; set; } = false;   // 首次贴图的用法提示只弹一次
     /// <summary>临时把所有全局快捷键停掉（别的软件冲突时用）</summary>
@@ -171,6 +179,18 @@ static class Config
                     case "protectTagged":
                         ProtectTagged = kv[1].Trim() == "1";
                         break;
+                    case "autoPrune":
+                        AutoPrune = kv[1].Trim() == "1";
+                        break;
+                    case "pruneHours":
+                        if (int.TryParse(kv[1].Trim(), out var hours) && hours >= 0) PruneHours = hours;
+                        break;
+                    case "lastPruneCount":
+                        if (int.TryParse(kv[1].Trim(), out var lpc)) LastPruneCount = lpc;
+                        break;
+                    case "lastPruneAt":
+                        if (DateTime.TryParse(kv[1].Trim(), out var lpa)) LastPruneAt = lpa;
+                        break;
                 }
             }
         }
@@ -196,6 +216,10 @@ static class Config
                 "historyMaxMB=" + HistoryMaxMB,
                 "historyKeepDays=" + HistoryKeepDays,
                 "protectTagged=" + (ProtectTagged ? "1" : "0"),
+                "autoPrune=" + (AutoPrune ? "1" : "0"),
+                "pruneHours=" + PruneHours,
+                "lastPruneAt=" + (LastPruneAt == DateTime.MinValue ? "" : LastPruneAt.ToString("yyyy-MM-dd HH:mm:ss")),
+                "lastPruneCount=" + LastPruneCount,
                 "toolbarScale=" + (int)Math.Round(ToolbarScale * 100),
                 "captureDelay=" + CaptureDelay,
                 "ocrKeepLineBreaks=" + (OcrKeepLineBreaks ? "1" : "0"),
@@ -320,6 +344,40 @@ static class Config
         catch (Exception) { }
         PruneOriginals();
         return n;
+    }
+
+    /// <summary>现在该不该自动清（间隔没到就不跑）</summary>
+    public static bool PruneDue(DateTime now)
+    {
+        if (!AutoPrune || PruneHours <= 0) return false;
+        if (LastPruneAt == DateTime.MinValue) return true;
+        return (now - LastPruneAt).TotalHours >= PruneHours;
+    }
+
+    /// <summary>自动清一次：把「时间 + 删了几张」记下来</summary>
+    public static int RunAutoPrune()
+    {
+        int n = Prune();
+        LastPruneAt = DateTime.Now;
+        LastPruneCount = n;
+        Save();
+        return n;
+    }
+
+    /// <summary>到点才跑（启动时和每 10 分钟心跳各调一次）</summary>
+    public static void AutoPruneTick()
+    {
+        if (!PruneDue(DateTime.Now)) return;
+        int n = RunAutoPrune();
+        if (n > 0) CrashLog.Note("自动清理：删了 " + n + " 张");
+    }
+
+    /// <summary>托盘/设置里显示的一行</summary>
+    public static string PruneSummary()
+    {
+        if (!AutoPrune) return "自动清理：已关闭";
+        if (LastPruneAt == DateTime.MinValue) return "上次清理：还没跑过";
+        return "上次清理：删了 " + LastPruneCount + " 张 · " + LastPruneAt.ToString("MM-dd HH:mm");
     }
 
     /// <summary>记一条「最近捕获」，同一路径只留最新一条</summary>
