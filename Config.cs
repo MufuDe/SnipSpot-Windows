@@ -127,6 +127,10 @@ static class Config
                                            .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToList();
                         break;
                     case "historyScrollTop": HistoryScrollTop = kv[1].Trim(); break;
+                    case "recentSearches":
+                        RecentSearches = kv[1].Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries)
+                                             .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().Take(5).ToList();
+                        break;
                     case "tagColors": TagColorsRaw = kv[1].Trim(); break;
                     case "lastSaveDir": LastSaveDir = kv[1].Trim(); break;
                     case "ocrPanelRect":
@@ -235,6 +239,7 @@ static class Config
                 "historySort=" + HistorySort,
                 "historyTags=" + string.Join(",", HistoryTags),
                 "historyScrollTop=" + HistoryScrollTop,
+                "recentSearches=" + string.Join("|", RecentSearches),
                 "tagColors=" + TagColorsRaw,
                 "lastSaveDir=" + LastSaveDir,
                 OcrPanelRect.Width > 0
@@ -430,6 +435,19 @@ static class Config
 
     /// <summary>历史面板上次的搜索词（空 = 不过滤）</summary>
     public static string HistorySearch { get; set; } = "";
+
+    /// <summary>最近搜索过的词（最新在前，最多 5 条）</summary>
+    public static List<string> RecentSearches { get; set; } = new List<string>();
+
+    /// <summary>记一条搜索词：空的丢掉、重复的提到最前面</summary>
+    public static void NoteSearch(string text)
+    {
+        var t = (text ?? "").Trim();
+        if (t.Length == 0) return;
+        RecentSearches.RemoveAll(x => x == t);
+        RecentSearches.Insert(0, t);
+        if (RecentSearches.Count > 5) RecentSearches = RecentSearches.Take(5).ToList();
+    }
 
     /// <summary>原图备份是否永久保留（默认 false：跟着历史裁剪一起清）</summary>
     public static bool KeepOriginals { get; set; } = false;
