@@ -21,6 +21,7 @@ namespace SnipSpot
         bool refreshing;
         readonly Label countLabel = new Label();
         readonly Label emptyLabel = new Label();
+        readonly ComboBox sortBox = new ComboBox();
         readonly ListView list = new ListView();
         readonly ImageList thumbs = new ImageList { ImageSize = new Size(96, 64), ColorDepth = ColorDepth.Depth32Bit };
         readonly Label orphanLabel = new Label();
@@ -122,9 +123,24 @@ namespace SnipSpot
             Controls.Add(emptyLabel);
             emptyLabel.BringToFront();
 
+            sortBox.DropDownStyle = ComboBoxStyle.DropDownList;
+            sortBox.Items.AddRange(new object[] { "时间 新→旧", "时间 旧→新", "大小 大→小", "大小 小→大", "名称" });
+            sortBox.SelectedIndex = Math.Max(0, Math.Min(4, Config.HistorySort));
+            sortBox.Location = new Point(16, 586);
+            sortBox.Size = new Size(130, 24);
+            sortBox.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+            sortBox.SelectedIndexChanged += (s2, e2) =>
+            {
+                if (refreshing) return;
+                Config.HistorySort = sortBox.SelectedIndex;
+                Config.Save();
+                Reload();
+            };
+            Controls.Add(sortBox);
+
             orphanLabel.AutoSize = true;
             orphanLabel.ForeColor = DarkUi.MutedFg;
-            orphanLabel.Location = new Point(16, 592);
+            orphanLabel.Location = new Point(160, 592);
             orphanLabel.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
             Controls.Add(orphanLabel);
 
@@ -211,6 +227,15 @@ namespace SnipSpot
             old?.Dispose();
         }
 
+        /// <summary>外部指定排序（托盘「按大小排」走这里）</summary>
+        public void SetSort(int index)
+        {
+            Config.HistorySort = Math.Max(0, Math.Min(4, index));
+            Config.Save();
+            sortBox.SelectedIndex = Config.HistorySort;
+            Reload();
+        }
+
         public void Reload()
         {
             thumbs.Images.Clear();
@@ -246,6 +271,24 @@ namespace SnipSpot
                 });
             }
             var list2 = shown.ToList();
+            switch (Config.HistorySort)
+            {
+                case 1:
+                    list2 = list2.OrderBy(r => { try { return File.GetLastWriteTime(r.Path); } catch { return DateTime.MinValue; } }).ToList();
+                    break;
+                case 2:
+                    list2 = list2.OrderByDescending(r => { try { return new FileInfo(r.Path).Length; } catch { return 0L; } }).ToList();
+                    break;
+                case 3:
+                    list2 = list2.OrderBy(r => { try { return new FileInfo(r.Path).Length; } catch { return 0L; } }).ToList();
+                    break;
+                case 4:
+                    list2 = list2.OrderBy(r => Path.GetFileName(r.Path), StringComparer.CurrentCultureIgnoreCase).ToList();
+                    break;
+                default:
+                    list2 = list2.OrderByDescending(r => { try { return File.GetLastWriteTime(r.Path); } catch { return DateTime.MinValue; } }).ToList();
+                    break;
+            }
             var selectedPaths = new HashSet<string>(
                 list.SelectedItems.Cast<ListViewItem>()
                     .Select(i => pathOf.TryGetValue(i.Name, out var p) ? p : null)

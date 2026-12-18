@@ -229,6 +229,11 @@ class TrayContext : ApplicationContext
             Balloon("截屏历史", n > 0 ? "已清空 " + n + " 张" : "历史本来就是空的");
         });
         Add("clearhistory", "贴图", miClear);
+        Add("historybysize", "贴图", Item("按大小排，看看谁最占地方", "", (s, e) =>
+        {
+            ShowHistoryPanel();
+            historyForm?.SetSort(2);
+        }));
 
         // 5. 开关
         var delayMenu = new ToolStripMenuItem("延时捕获");
@@ -280,7 +285,7 @@ class TrayContext : ApplicationContext
             catch (Exception ex) { CrashLog.Report("打开自检", ex, true); }
         }));
         Add("about", "其它", Item("关于 SnipSpot", "", (s, e) => MessageBox.Show(
-            "SnipSpot for Windows 0.13.46\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
+            "SnipSpot for Windows 0.13.47\n\n截屏 / 标注 / 贴图 / 滚动截屏 / 四点透视校正 / 录屏 / 视频编辑\n作者：MufuDe\nhttps://github.com/MufuDe/SnipSpot",
             "关于 SnipSpot", MessageBoxButtons.OK, MessageBoxIcon.Information)));
         Add("quit", "其它", Item("退出", "", (s, e) => Quit()), true);
     }
