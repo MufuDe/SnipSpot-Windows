@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Diagnostics;
 using System.Windows.Forms;
 
 namespace SnipSpot
@@ -89,10 +91,20 @@ namespace SnipSpot
             list.ShowItemToolTips = true;
             list.DoubleClick += (s, e) => { if (SelectedPath() is string p) onPin?.Invoke(p); };
             list.MouseUp += List_MouseUp;
+            list.AllowDrop = true;
+            list.ItemDrag += List_ItemDrag;
+            list.DragEnter += List_DragEnter;
+            list.DragDrop += List_DragDrop;
             list.KeyDown += (s, e) =>
             {
                 if (e.KeyCode == Keys.Delete) DeleteSelected();
                 if (e.Control && e.KeyCode == Keys.I) { InvertSelection(); e.Handled = true; }
+                if (e.Control && e.KeyCode == Keys.O)
+                {
+                    try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Config.HistoryDir + "\"") { UseShellExecute = true }); }
+                    catch (Exception) { }
+                    e.Handled = true;
+                }
             };
             Controls.Add(list);
 
@@ -447,6 +459,72 @@ namespace SnipSpot
             for (int i = 0; i < list.Items.Count; i++)
                 if (!was.Contains(i)) list.Items[i].Selected = true;
             list.EndUpdate();
+        }
+
+        /// <summary>把拖着的条目变成文件拖放（选中多条就整批带出去）</summary>
+        void List_ItemDrag(object sender, ItemDragEventArgs e)
+        {
+            var paths = SelectedPaths();
+            if (paths.Count == 0) return;
+            var files = new StringCollection();
+            foreach (var p in paths) if (File.Exists(p)) files.Add(p);
+            if (files.Count == 0) return;
+            try
+            {
+                var data = new DataObject();
+                data.SetFileDropList(files);
+                list.DoDragDrop(data, DragDropEffects.Copy);
+            }
+            catch (Exception ex) { CrashLog.Report("拖出截屏", ex, false); }
+        }
+
+        static readonly string[] DropExts = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp" };
+
+        string[] DropFiles(DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return new string[0];
+            var all = (string[])e.Data.GetData(DataFormats.FileDrop);
+            return all.Where(f => Array.IndexOf(DropExts, Path.GetExtension(f).ToLowerInvariant()) >= 0
+                                  && File.Exists(f)).ToArray();
+        }
+
+        void List_DragEnter(object sender, DragEventArgs e)
+        {
+            e.Effect = DropFiles(e).Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+
+        /// <summary>把外面的图片拖进来：PNG 直接拷，其它格式存成 PNG，然后刷新列表</summary>
+        void List_DragDrop(object sender, DragEventArgs e)
+        {
+            var files = DropFiles(e);
+            if (files.Length == 0) return;
+            int n = 0;
+            foreach (var f in files)
+            {
+                try
+                {
+                    string key = "SnipSpot-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-imp";
+                    string dst = Path.Combine(Config.HistoryDir, key + ".png");
+                    int i = 1;
+                    while (File.Exists(dst))
+                    {
+                        dst = Path.Combine(Config.HistoryDir, key + i + ".png");
+                        i++;
+                    }
+                    if (Path.GetExtension(f).ToLowerInvariant() == ".png")
+                        File.Copy(f, dst, false);
+                    else
+                        using (var img = Image.FromFile(f)) img.Save(dst, System.Drawing.Imaging.ImageFormat.Png);
+                    n++;
+                }
+                catch (Exception ex) { CrashLog.Report("拖入截屏", ex, false); }
+            }
+            if (n > 0)
+            {
+                CrashLog.Note("面板拖入 " + n + " 张");
+                Reload();
+                onChanged?.Invoke();
+            }
         }
 
         void List_MouseUp(object sender, MouseEventArgs e)
