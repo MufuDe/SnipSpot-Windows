@@ -31,6 +31,9 @@ namespace SnipSpot
         readonly Label orphanLabel = new Label();
         readonly Button orphanButton = new Button();
         readonly Button policyButton = new Button();
+        readonly Button dayJumpBtn = new Button();
+        readonly Dictionary<string, ListViewGroup> dayGroupOf = new Dictionary<string, ListViewGroup>();
+        bool restoreScrollPending = true;
 
         readonly Action<string> onPin;
         readonly Action<string> onPinOriginal;
@@ -109,6 +112,15 @@ namespace SnipSpot
             tagManage.Click += (s2, e2) => ManageTags();
             Controls.Add(tagManage);
 
+            dayJumpBtn.Text = "跳到日期…";
+            dayJumpBtn.Location = new Point(274, 44);
+            dayJumpBtn.Size = new Size(110, 24);
+            dayJumpBtn.FlatStyle = FlatStyle.Flat;
+            dayJumpBtn.Enabled = false;
+            dayJumpBtn.Click += (s2, e2) => ShowDayJump();
+            Controls.Add(dayJumpBtn);
+
+            list.ShowGroups = true;
             list.Location = new Point(16, 74);
             list.Size = new Size(588, 464);
             list.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
@@ -187,6 +199,21 @@ namespace SnipSpot
             policyButton.Click += (s, e) => CleanupPolicy();
             Controls.Add(policyButton);
 
+            // 关窗前记住最上面那条，下次打开接着看
+            FormClosing += (s, e) =>
+            {
+                try
+                {
+                    var top = list.TopItem;
+                    if (top != null && pathOf.TryGetValue(top.Name, out var p))
+                    {
+                        Config.HistoryScrollTop = p;
+                        Config.Save();
+                    }
+                }
+                catch (Exception) { }
+            };
+
             SetupPreview();
             DarkUi.Apply(this);
             Load += (s, e) => Reload();
@@ -201,6 +228,75 @@ namespace SnipSpot
                 onChanged?.Invoke();
                 Reload();
             }
+        }
+
+        static string DayKeyOf(string path)
+        {
+            DateTime t;
+            try { t = File.GetLastWriteTime(path); } catch (Exception) { t = DateTime.Now; }
+            return t.ToString("yyyy-MM-dd");
+        }
+
+        static string DayTitleOf(string path)
+        {
+            DateTime t;
+            try { t = File.GetLastWriteTime(path); } catch (Exception) { t = DateTime.Now; }
+            return DayTitleOf(t);
+        }
+
+        static string DayTitleOf(DateTime t)
+        {
+            var d = t.Date;
+            if (d == DateTime.Today) return "今天 · " + d.ToString("MM-dd ddd");
+            if (d == DateTime.Today.AddDays(-1)) return "昨天 · " + d.ToString("MM-dd ddd");
+            return d.Year == DateTime.Today.Year ? d.ToString("MM-dd ddd") : d.ToString("yyyy-MM-dd ddd");
+        }
+
+        static string DayTitleOf2(string key)
+        {
+            return DateTime.TryParse(key, out var t) ? DayTitleOf(t) : key;
+        }
+
+        /// <summary>点了「跳到日期…」：弹出当天列表，选一个就滚到那天的第一张</summary>
+        void ShowDayJump()
+        {
+            if (dayGroupOf.Count == 0) return;
+            var menu = new ContextMenuStrip();
+            foreach (ListViewGroup g in list.Groups)
+            {
+                var it = new ToolStripMenuItem(g.Header ?? g.Name);
+                var target = g;
+                it.Click += (s, e) =>
+                {
+                    var first = list.Items.Cast<ListViewItem>().FirstOrDefault(i => i.Group == target);
+                    if (first != null)
+                    {
+                        first.Selected = true;
+                        first.Focused = true;
+                        list.EnsureVisible(first.Index);
+                        // EnsureVisible 只是"露出来"，再往上顶一把，让组头也进来
+                        if (list.TopItem != null)
+                        {
+                            int back = Math.Max(0, first.Index - 1);
+                            list.EnsureVisible(back);
+                        }
+                    }
+                };
+                menu.Items.Add(it);
+            }
+            menu.Show(dayJumpBtn, new Point(0, dayJumpBtn.Height));
+        }
+
+        /// <summary>把上次停的地方还原（只在刚打开时做一次）</summary>
+        void RestoreScrollTop()
+        {
+            if (!restoreScrollPending) return;
+            restoreScrollPending = false;
+            if (string.IsNullOrEmpty(Config.HistoryScrollTop)) return;
+            var hit = list.Items.Cast<ListViewItem>()
+                          .FirstOrDefault(i => pathOf.TryGetValue(i.Name, out var p)
+                                               && string.Equals(p, Config.HistoryScrollTop, StringComparison.OrdinalIgnoreCase));
+            if (hit != null) list.EnsureVisible(hit.Index);
         }
 
         string SelectedPath()
@@ -354,6 +450,31 @@ namespace SnipSpot
                     .Select(i => pathOf.TryGetValue(i.Name, out var p) ? p : null)
                     .Where(p => p != null));
 
+            // 按天分组：同一天一个组头，标题写「今天 · 12-18 周五   7 张 · 7.4 MB」
+            list.Groups.Clear();
+            dayGroupOf.Clear();
+            var dayStat = new Dictionary<string, (int count, long bytes)>();
+            foreach (var r in list2)
+            {
+                var dk = DayKeyOf(r.Path);
+                var cur = dayStat.TryGetValue(dk, out var e) ? e : (0, 0L);
+                cur.Item1 += 1;
+                try { cur.Item2 += new FileInfo(r.Path).Length; } catch (Exception) { }
+                dayStat[dk] = cur;
+                if (!dayGroupOf.ContainsKey(dk))
+                {
+                    var head = new ListViewGroup(dk, DayTitleOf(r.Path) + "   " + cur.Item1 + " 张");
+                    dayGroupOf[dk] = head;
+                    list.Groups.Add(head);
+                }
+            }
+            // 组头文字等统计齐了再回填（先建组占位，保证顺序跟列表一致）
+            foreach (var kv in dayGroupOf)
+            {
+                var st = dayStat.TryGetValue(kv.Key, out var e2) ? e2 : (0, 0L);
+                kv.Value.Header = DayTitleOf2(kv.Key) + "   " + st.Item1 + " 张 · " + KBText(st.Item2);
+            }
+
             foreach (var r in list2)
             {
                 string key = r.Path;
@@ -386,12 +507,15 @@ namespace SnipSpot
                     ImageKey = key,
                     ToolTipText = r.Path
                 };
+                if (dayGroupOf.TryGetValue(DayKeyOf(r.Path), out var dg)) item.Group = dg;
                 list.Items.Add(item);
                 pathOf[key] = r.Path;
                 if (selectedPaths.Contains(r.Path)) item.Selected = true;
             }
 
             RefreshTagBox(all);
+            dayJumpBtn.Enabled = dayGroupOf.Count > 0;
+            RestoreScrollTop();
             totalAll = all;
             baseCountText = list2.Count + " 条 · " + SizeText(all);
             UpdateCountLabel();

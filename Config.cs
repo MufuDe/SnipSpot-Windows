@@ -124,6 +124,7 @@ static class Config
                         HistoryTags = kv[1].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
                                            .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToList();
                         break;
+                    case "historyScrollTop": HistoryScrollTop = kv[1].Trim(); break;
                     case "lastSaveDir": LastSaveDir = kv[1].Trim(); break;
                     case "ocrPanelRect":
                     {
@@ -230,6 +231,7 @@ static class Config
                 "historySearch=" + HistorySearch,
                 "historySort=" + HistorySort,
                 "historyTags=" + string.Join(",", HistoryTags),
+                "historyScrollTop=" + HistoryScrollTop,
                 "lastSaveDir=" + LastSaveDir,
                 OcrPanelRect.Width > 0
                     ? "ocrPanelRect=" + OcrPanelRect.X + "," + OcrPanelRect.Y + "," + OcrPanelRect.Width + "," + OcrPanelRect.Height
@@ -419,6 +421,8 @@ static class Config
 
     /// <summary>历史面板的标签筛选（多个取交集），关面板再开还在</summary>
     public static List<string> HistoryTags { get; set; } = new List<string>();
+    /// <summary>历史面板上次停在最上面的那条（重新打开时还原）</summary>
+    public static string HistoryScrollTop { get; set; } = "";
 
     /// <summary>历史面板上次的搜索词（空 = 不过滤）</summary>
     public static string HistorySearch { get; set; } = "";
