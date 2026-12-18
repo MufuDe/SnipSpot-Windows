@@ -72,6 +72,8 @@ static class Config
     public static bool OcrAutoCopy { get; set; } = true;
     /// <summary>OCR 结果是否保留原来的换行（false = 按行接成段落）</summary>
     public static bool OcrKeepLineBreaks { get; set; } = true;
+    /// <summary>标签配色：名字|色号,名字|色号（色号 0–7，见 TagColors）</summary>
+    public static string TagColorsRaw { get; set; } = "";
     /// <summary>截屏前等待秒数（0 = 立即）</summary>
     public static int CaptureDelay { get; set; } = 0;
     /// <summary>上次框选的区域（屏幕绝对坐标），用于「捕获上次区域」</summary>
@@ -125,6 +127,7 @@ static class Config
                                            .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToList();
                         break;
                     case "historyScrollTop": HistoryScrollTop = kv[1].Trim(); break;
+                    case "tagColors": TagColorsRaw = kv[1].Trim(); break;
                     case "lastSaveDir": LastSaveDir = kv[1].Trim(); break;
                     case "ocrPanelRect":
                     {
@@ -232,6 +235,7 @@ static class Config
                 "historySort=" + HistorySort,
                 "historyTags=" + string.Join(",", HistoryTags),
                 "historyScrollTop=" + HistoryScrollTop,
+                "tagColors=" + TagColorsRaw,
                 "lastSaveDir=" + LastSaveDir,
                 OcrPanelRect.Width > 0
                     ? "ocrPanelRect=" + OcrPanelRect.X + "," + OcrPanelRect.Y + "," + OcrPanelRect.Width + "," + OcrPanelRect.Height

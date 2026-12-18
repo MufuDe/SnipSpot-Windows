@@ -205,6 +205,8 @@ namespace SnipSpot
         readonly ComboBox tagList = new ComboBox();
         readonly TextBox newName = new TextBox();
         readonly List<(string Tag, int Count)> items;
+        readonly List<Button> swatches = new List<Button>();
+        readonly Button autoBtn = new Button();
 
         public string OldTag
         {
@@ -216,6 +218,9 @@ namespace SnipSpot
         }
         public string NewTag => newName.Text;
 
+        /// <summary>-2 = 没动颜色；-1 = 回到自动；0–7 = 指定色</summary>
+        public int PickedIndex { get; private set; } = -2;
+
         public TagAdminDialog(List<(string Tag, int Count)> counts)
         {
             items = counts;
@@ -225,42 +230,106 @@ namespace SnipSpot
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(392, 190);
+            ClientSize = new Size(400, 258);
 
             var hint = new Label
             {
-                Text = "选一个标签、改名保存即全局替换；改成已存在的名字就是合并。",
+                Text = "选一个标签：改名保存即全局替换（改成已有名字就是合并），点色块即改颜色。",
                 Location = new Point(16, 10),
-                Size = new Size(360, 34)
+                Size = new Size(368, 34)
             };
             Controls.Add(hint);
 
             tagList.DropDownStyle = ComboBoxStyle.DropDownList;
-            tagList.Location = new Point(16, 48);
-            tagList.Size = new Size(360, 24);
+            tagList.Location = new Point(16, 46);
+            tagList.Size = new Size(368, 24);
             foreach (var c in counts) tagList.Items.Add(c.Tag + "   （" + c.Count + " 条）");
             tagList.SelectedIndexChanged += (s2, e2) =>
             {
-                if (tagList.SelectedIndex >= 0) newName.Text = items[tagList.SelectedIndex].Tag;
+                if (tagList.SelectedIndex < 0) return;
+                newName.Text = items[tagList.SelectedIndex].Tag;
+                PickedIndex = -2;
+                PaintColors();
             };
             Controls.Add(tagList);
 
-            newName.Location = new Point(16, 84);
-            newName.Size = new Size(360, 24);
-            newName.PlaceholderText = "改成…（留空不改）";
+            newName.Location = new Point(16, 82);
+            newName.Size = new Size(368, 24);
+            newName.PlaceholderText = "改成…（不动就不改）";
             if (counts.Count > 0) newName.Text = counts[0].Tag;
             Controls.Add(newName);
 
-            var ok = new Button { Text = "改名", Location = new Point(212, 124), Size = new Size(80, 28) };
+            var colorLabel = new Label
+            {
+                Text = "颜色",
+                Location = new Point(16, 122),
+                Size = new Size(36, 20),
+                ForeColor = DarkUi.MutedFg
+            };
+            Controls.Add(colorLabel);
+
+            for (int i = 0; i < TagColors.Keys.Length; i++)
+            {
+                int idx = i;
+                var b = new Button
+                {
+                    Location = new Point(56 + i * 30, 118),
+                    Size = new Size(22, 22),
+                    FlatStyle = FlatStyle.Flat,
+                    Image = TagColors.Swatch(i),
+                    TabStop = false
+                };
+                b.FlatAppearance.BorderSize = 0;
+                b.Click += (s2, e2) => { PickedIndex = idx; PaintColors(); };
+                new ToolTip().SetToolTip(b, TagColors.Names[i]);
+                Controls.Add(b);
+                swatches.Add(b);
+            }
+
+            autoBtn.Text = "自动";
+            autoBtn.Location = new Point(56 + TagColors.Keys.Length * 30, 117);
+            autoBtn.Size = new Size(46, 24);
+            autoBtn.FlatStyle = FlatStyle.Flat;
+            autoBtn.Click += (s2, e2) => { PickedIndex = -1; PaintColors(); };
+            new ToolTip().SetToolTip(autoBtn, "按标签名字哈希固定一个颜色");
+            Controls.Add(autoBtn);
+
+            var colorHint = new Label
+            {
+                Text = "「自动」按名字哈希取色，同一个标签永远是同一个色",
+                Location = new Point(16, 148),
+                Size = new Size(368, 18),
+                ForeColor = DarkUi.MutedFg
+            };
+            Controls.Add(colorHint);
+
+            var ok = new Button { Text = "保存", Location = new Point(220, 204), Size = new Size(80, 28) };
             ok.Click += (s2, e2) => { DialogResult = DialogResult.OK; Close(); };
             Controls.Add(ok);
-            var cancel = new Button { Text = "取消", Location = new Point(296, 124), Size = new Size(80, 28) };
+            var cancel = new Button { Text = "取消", Location = new Point(304, 204), Size = new Size(80, 28) };
             cancel.Click += (s2, e2) => { DialogResult = DialogResult.Cancel; Close(); };
             Controls.Add(cancel);
 
             AcceptButton = ok;
             CancelButton = cancel;
+            PaintColors();
             DarkUi.Apply(this);
+        }
+
+        /// <summary>按「当前标签存的色 / 用户刚点的色」把色块画成带勾或不带勾</summary>
+        void PaintColors()
+        {
+            string tag = OldTag;
+            int show = PickedIndex >= 0 ? PickedIndex
+                     : PickedIndex == -1 ? -1
+                     : (tag != null ? TagColors.StoredIndex(tag) : -1);
+            for (int i = 0; i < swatches.Count; i++)
+            {
+                swatches[i].Image = TagColors.Swatch(i, 18, show == i);
+            }
+            using (var f = new Font("Microsoft YaHei UI", 9f, show < 0 ? FontStyle.Bold : FontStyle.Regular))
+                autoBtn.Font = f;
+            autoBtn.ForeColor = show < 0 ? DarkUi.TextFg : DarkUi.MutedFg;
         }
     }
 
