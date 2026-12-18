@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Diagnostics;
 using System.Drawing.Imaging;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace SnipSpot
@@ -27,7 +28,7 @@ namespace SnipSpot
         /// <summary>标签筛选（多个取交集，同时带这几个标签才留下）</summary>
         HashSet<string> tagFilters = new HashSet<string>(Config.HistoryTags);
         readonly ListView list = new ListView();
-        readonly ImageList thumbs = new ImageList { ImageSize = new Size(96, 64), ColorDepth = ColorDepth.Depth32Bit };
+        readonly ImageList thumbs = new ImageList { ImageSize = new Size(96, 84), ColorDepth = ColorDepth.Depth32Bit };
         readonly Label orphanLabel = new Label();
         readonly Button orphanButton = new Button();
         readonly Button policyButton = new Button();
@@ -42,6 +43,21 @@ namespace SnipSpot
 
         // 当前列表里每一项对应的文件路径
         readonly Dictionary<string, string> pathOf = new Dictionary<string, string>();
+
+        /// <summary>自绘一行要用的东西（文件名 / 是否已标注 / 标签）</summary>
+        sealed class RowMeta
+        {
+            public string Name;
+            public bool Edited;
+            public string[] Tags;
+        }
+        readonly Dictionary<string, RowMeta> rowOf = new Dictionary<string, RowMeta>();
+        static readonly Font RowNameFont = new Font("Microsoft YaHei UI", 9f);
+        static readonly Font RowChipFont = new Font("Microsoft YaHei UI", 8f);
+        static readonly Color RowSelBg = Color.FromArgb(214, 230, 251);
+        static readonly Color RowSelEdge = Color.FromArgb(140, 180, 240);
+        static readonly Color RowText = Color.FromArgb(40, 42, 48);
+        static readonly Color RowEditText = Color.FromArgb(176, 106, 16);
 
         public HistoryForm(Action<string> pin, Action<string> pinOriginal, Action<string> replaceOriginal, Action changed)
         {
@@ -125,6 +141,9 @@ namespace SnipSpot
             list.Size = new Size(588, 464);
             list.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             list.ShowItemToolTips = true;
+            list.OwnerDraw = true;
+            list.DrawItem += List_DrawItem;
+            list.Font = RowNameFont;
             list.DoubleClick += (s, e) => { if (SelectedPath() is string p) onPin?.Invoke(p); };
             list.MouseUp += List_MouseUp;
             list.MouseMove += List_MouseMove;
@@ -386,6 +405,7 @@ namespace SnipSpot
         {
             thumbs.Images.Clear();
             pathOf.Clear();
+            rowOf.Clear();
             list.Items.Clear();
 
             var all = new List<RecentItem>();
@@ -483,7 +503,7 @@ namespace SnipSpot
                     using (var fs = new FileStream(r.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                     using (var src = new Bitmap(fs))
                     {
-                        var thumb = new Bitmap(96, 64);
+                        var thumb = new Bitmap(96, 84);
                         using (var g = Graphics.FromImage(thumb))
                         {
                             g.Clear(Color.White);
@@ -510,6 +530,13 @@ namespace SnipSpot
                 if (dayGroupOf.TryGetValue(DayKeyOf(r.Path), out var dg)) item.Group = dg;
                 list.Items.Add(item);
                 pathOf[key] = r.Path;
+                rowOf[key] = new RowMeta
+                {
+                    Name = Path.GetFileName(r.Path),
+                    Edited = r.Edited,
+                    Tags = (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                         .Select(t => t.Trim()).Where(t => t.Length > 0).ToArray()
+                };
                 if (selectedPaths.Contains(r.Path)) item.Selected = true;
             }
 
@@ -601,6 +628,115 @@ namespace SnipSpot
         string baseCountText = "";
 
         /// <summary>底栏：多选时补「已选 N 条 · 共 X · 最早→最新」</summary>
+        /// <summary>自绘一行：缩略图 + 彩色标签块 + 文件名（ListView 的 LargeIcon 不支持局部着色，只能自己画）</summary>
+        void List_DrawItem(object sender, DrawListViewItemEventArgs e)
+        {
+            try
+            {
+                if (e.Item == null) { e.DrawDefault = true; return; }
+                var b = e.Bounds;
+                if (b.Width <= 8 || b.Height <= 8) { e.DrawDefault = true; return; }
+                RowMeta meta;
+                if (!rowOf.TryGetValue(e.Item.Name, out meta)) { e.DrawDefault = true; return; }
+
+                var g = e.Graphics;
+                bool sel = e.Item.Selected;
+                using (var back = new SolidBrush(sel ? RowSelBg : Color.White))
+                    g.FillRectangle(back, b);
+                if (sel)
+                    using (var pen = new Pen(RowSelEdge))
+                        g.DrawRectangle(pen, b.X, b.Y, b.Width - 1, b.Height - 1);
+
+                // 缩略图（图本身就画在 96×84 的上半截，下半截留白给标签块）
+                const int iw = 96, ih = 84, shot = 64;
+                int ix = b.X + Math.Max(0, (b.Width - iw) / 2);
+                int iy = b.Y + 3;
+                if (thumbs.Images.ContainsKey(e.Item.Name))
+                {
+                    var img = thumbs.Images[e.Item.Name];
+                    g.DrawImage(img, new Rectangle(ix, iy, iw, ih));
+                }
+                using (var edge = new Pen(Color.FromArgb(226, 227, 231)))
+                    g.DrawRectangle(edge, ix, iy, iw - 1, shot - 1);
+
+                // 彩色标签块：左对齐排在缩略图下方那条空行里，放不下就省略成「+N」
+                int cx = ix;
+                int right = b.X + b.Width - 4;
+                int cy = iy + shot + 4;
+                int chipH = 16;
+                int rest = 0;
+                foreach (var tag in meta.Tags)
+                {
+                    var sz = TextRenderer.MeasureText(tag, RowChipFont, new Size(int.MaxValue, chipH),
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                    int cw = Math.Min(sz.Width + 12, Math.Max(20, right - cx));
+                    if (cw < sz.Width + 12) { rest++; continue; }
+                    if (cx + cw > right) { rest++; continue; }
+                    DrawChip(g, new Rectangle(cx, cy, cw, chipH), tag, TagColors.ColorFor(tag));
+                    cx += cw + 4;
+                }
+                if (rest > 0)
+                {
+                    var more = "+" + rest;
+                    var sz = TextRenderer.MeasureText(more, RowChipFont, new Size(int.MaxValue, chipH),
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                    int cw = Math.Min(sz.Width + 12, Math.Max(18, right - cx));
+                    if (cw >= 18)
+                    {
+                        using (var back = new SolidBrush(Color.FromArgb(24, 120, 120, 130)))
+                            FillRound(g, new Rectangle(cx, cy, cw, chipH), 8, back);
+                        TextRenderer.DrawText(g, more, RowChipFont, new Rectangle(cx, cy, cw, chipH),
+                            Color.FromArgb(110, 112, 120),
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
+                            | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                    }
+                }
+
+                // 文件名：已标注过的用另一种颜色 + ✎ 前缀，跟 mac 那边一致
+                int fy = iy + ih + 2;
+                if (fy + 16 <= b.Y + b.Height)
+                {
+                    string title = (meta.Edited ? "✎ " : "") + meta.Name;
+                    TextRenderer.DrawText(g, title, RowNameFont,
+                        new Rectangle(b.X + 2, fy, b.Width - 4, 18),
+                        meta.Edited ? RowEditText : RowText,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
+                        | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
+                e.DrawDefault = false;
+            }
+            catch (Exception)
+            {
+                e.DrawDefault = true;
+            }
+        }
+
+        /// <summary>一个标签小色块：同色底 16% + 同色字（跟 mac 行尾一致）</summary>
+        static void DrawChip(Graphics g, Rectangle r, string tag, Color tint)
+        {
+            using (var back = new SolidBrush(Color.FromArgb(41, tint)))
+                FillRound(g, r, 8, back);
+            TextRenderer.DrawText(g, tag, RowChipFont, r, tint,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
+                | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        static void FillRound(Graphics g, Rectangle r, int radius, Brush brush)
+        {
+            using (var path = new GraphicsPath())
+            {
+                int d = radius * 2;
+                d = Math.Min(d, Math.Min(r.Width, r.Height));
+                if (d <= 2) { g.FillRectangle(brush, r); return; }
+                path.AddArc(r.X, r.Y, d, d, 180, 90);
+                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                path.CloseFigure();
+                g.FillPath(brush, path);
+            }
+        }
+
         void UpdateCountLabel()
         {
             var sel = SelectedPaths();
@@ -840,6 +976,9 @@ namespace SnipSpot
             return candidate;
         }
 
+        /// <summary>标签名 + 它现在的颜色，写清单时一眼能对上行尾的色块</summary>
+        static string ColorNameOf(string tag) => tag + "=" + TagColors.Names[TagColors.IndexFor(tag)];
+
         /// <summary>这条记录上的标签（逗号 split 去空）</summary>
         static string[] TagsOf(string path)
         {
@@ -869,7 +1008,7 @@ namespace SnipSpot
                 }
                 int ok = 0;
                 string first = null;
-                var lines = new List<string> { "文件名\t标签\t尺寸\t修改时间" };
+                var lines = new List<string> { "文件名\t标签\t标签颜色\t尺寸\t修改时间" };
                 foreach (var src in files)
                 {
                     try
@@ -895,6 +1034,7 @@ namespace SnipSpot
                             catch (Exception) { }
                             try { when = File.GetLastWriteTime(src); } catch (Exception) { when = DateTime.Now; }
                             lines.Add(Path.GetFileName(dst) + "\t" + (tags.Length == 0 ? "-" : string.Join(",", tags))
+                                      + "\t" + (tags.Length == 0 ? "-" : string.Join(",", tags.Select(ColorNameOf)))
                                       + "\t" + size + "\t" + when.ToString("yyyy-MM-dd HH:mm:ss"));
                         }
                     }
