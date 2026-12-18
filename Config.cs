@@ -102,6 +102,7 @@ static class Config
                     case "keepOriginals": KeepOriginals = kv[1].Trim() == "1"; break;
                     case "historyFilter": HistoryFilter = Math.Max(0, Math.Min(2, int.TryParse(kv[1].Trim(), out var hf) ? hf : 0)); break;
                     case "historySearch": HistorySearch = kv[1]; break;
+                    case "historySort": HistorySort = Math.Max(0, Math.Min(4, int.TryParse(kv[1].Trim(), out var hs) ? hs : 0)); break;
                     case "lastSaveDir": LastSaveDir = kv[1].Trim(); break;
                     case "ocrPanelRect":
                     {
@@ -177,6 +178,7 @@ static class Config
                 "keepOriginals=" + (KeepOriginals ? "1" : "0"),
                 "historyFilter=" + HistoryFilter,
                 "historySearch=" + HistorySearch,
+                "historySort=" + HistorySort,
                 "lastSaveDir=" + LastSaveDir,
                 OcrPanelRect.Width > 0
                     ? "ocrPanelRect=" + OcrPanelRect.X + "," + OcrPanelRect.Y + "," + OcrPanelRect.Width + "," + OcrPanelRect.Height
@@ -264,6 +266,9 @@ static class Config
 
     /// <summary>历史面板上次停在哪个筛选（0 全部 / 1 原图 / 2 已标注）</summary>
     public static int HistoryFilter { get; set; } = 0;
+    /// <summary>历史面板排序：0 时间新→旧 / 1 时间旧→新 / 2 大小大→小 / 3 大小小→大 / 4 名称</summary>
+    public static int HistorySort { get; set; } = 0;
+
     /// <summary>历史面板上次的搜索词（空 = 不过滤）</summary>
     public static string HistorySearch { get; set; } = "";
 
