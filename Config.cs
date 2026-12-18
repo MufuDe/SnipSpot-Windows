@@ -27,7 +27,14 @@ static class Config
     /// <summary>贴图比屏幕还大时，在角落画个小缩略图指示当前看到的是哪一块</summary>
     public static bool PinMinimap { get; set; } = true;
     public static bool DirectCopy { get; set; } = false;     // 框完直接复制，不弹工具栏
+    /// <summary>历史条数上限（0 = 不限）</summary>
     public static int HistoryMax { get; set; } = 100;
+    /// <summary>历史总大小上限 MB（0 = 不限）</summary>
+    public static int HistoryMaxMB { get; set; } = 300;
+    /// <summary>历史保留天数（0 = 不限）</summary>
+    public static int HistoryKeepDays { get; set; } = 0;
+    /// <summary>带标签的图不参与条数/大小自动清理</summary>
+    public static bool ProtectTagged { get; set; } = true;
     public static bool Hints { get; set; } = true;
     public static bool PinTipShown { get; set; } = false;   // 首次贴图的用法提示只弹一次
     /// <summary>临时把所有全局快捷键停掉（别的软件冲突时用）</summary>
@@ -153,7 +160,16 @@ static class Config
                             ToolbarScale = sc / 100f;
                         break;
                     case "historyMax":
-                        if (int.TryParse(kv[1].Trim(), out var n) && n > 0) HistoryMax = n;
+                        if (int.TryParse(kv[1].Trim(), out var n) && n >= 0) HistoryMax = n;
+                        break;
+                    case "historyMaxMB":
+                        if (int.TryParse(kv[1].Trim(), out var mb) && mb >= 0) HistoryMaxMB = mb;
+                        break;
+                    case "historyKeepDays":
+                        if (int.TryParse(kv[1].Trim(), out var kd) && kd >= 0) HistoryKeepDays = kd;
+                        break;
+                    case "protectTagged":
+                        ProtectTagged = kv[1].Trim() == "1";
                         break;
                 }
             }
@@ -177,6 +193,9 @@ static class Config
                 "disableHotkeys=" + (DisableHotkeys ? "1" : "0"),
                 "menuHidden=" + string.Join(",", MenuHidden),
                 "historyMax=" + HistoryMax,
+                "historyMaxMB=" + HistoryMaxMB,
+                "historyKeepDays=" + HistoryKeepDays,
+                "protectTagged=" + (ProtectTagged ? "1" : "0"),
                 "toolbarScale=" + (int)Math.Round(ToolbarScale * 100),
                 "captureDelay=" + CaptureDelay,
                 "ocrKeepLineBreaks=" + (OcrKeepLineBreaks ? "1" : "0"),
@@ -225,19 +244,82 @@ static class Config
         }
     }
 
-    public static void Prune()
+    /// <summary>某张历史图带的标签（来自 recent 记录）</summary>
+    public static string[] TagsForPath(string path)
     {
+        var rec = Recents.FirstOrDefault(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+        return (rec?.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                .Select(t => t.Trim()).Where(t => t.Length > 0).ToArray();
+    }
+
+    /// <summary>按当前清理规则算出「该删哪些」，不做任何删除（给预览用）</summary>
+    public static List<FileInfo> PrunePlan(out long bytes)
+    {
+        bytes = 0;
+        var plan = new List<FileInfo>();
         try
         {
-            var files = new DirectoryInfo(HistoryDir).GetFiles("*.png");
-            if (files.Length <= HistoryMax) return;
-            foreach (var f in files.OrderByDescending(f => f.LastWriteTime).Skip(HistoryMax))
+            var dir = new DirectoryInfo(HistoryDir);
+            if (!dir.Exists) return plan;
+            var all = dir.GetFiles("*.png").OrderByDescending(f => f.LastWriteTime).ToList();
+            var doomed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool Locked(FileInfo f) => ProtectTagged && TagsForPath(f.FullName).Length > 0;
+
+            // 闸一：保留天数（先清过期的）
+            if (HistoryKeepDays > 0)
             {
-                try { f.Delete(); } catch (Exception) { }
+                var cut = DateTime.Now.AddDays(-HistoryKeepDays);
+                foreach (var f in all)
+                    if (f.LastWriteTime < cut && !Locked(f)) doomed.Add(f.FullName);
+            }
+            // 闸二：条数（留下最新的 N 张，超出的从旧往新删；带标签的跳过）
+            if (HistoryMax > 0)
+            {
+                int kept = 0;
+                foreach (var f in all)
+                {
+                    if (doomed.Contains(f.FullName)) continue;
+                    if (kept < HistoryMax) { kept++; continue; }
+                    if (!Locked(f)) doomed.Add(f.FullName);
+                }
+            }
+            // 闸三：总大小（还超就继续从旧往新删，带标签的跳过）
+            if (HistoryMaxMB > 0)
+            {
+                long limit = HistoryMaxMB * 1024L * 1024L;
+                long total = all.Where(f => !doomed.Contains(f.FullName)).Sum(f => f.Length);
+                foreach (var f in all.OrderBy(f => f.LastWriteTime))
+                {
+                    if (total <= limit) break;
+                    if (doomed.Contains(f.FullName) || Locked(f)) continue;
+                    doomed.Add(f.FullName);
+                    total -= f.Length;
+                }
+            }
+            foreach (var f in all.Where(f => doomed.Contains(f.FullName)))
+            {
+                plan.Add(f);
+                bytes += f.Length;
+            }
+        }
+        catch (Exception) { }
+        return plan;
+    }
+
+    /// <summary>按规则真删，返回删掉的张数</summary>
+    public static int Prune()
+    {
+        int n = 0;
+        try
+        {
+            foreach (var f in PrunePlan(out _))
+            {
+                try { f.Delete(); n++; } catch (Exception) { }
             }
         }
         catch (Exception) { }
         PruneOriginals();
+        return n;
     }
 
     /// <summary>记一条「最近捕获」，同一路径只留最新一条</summary>
