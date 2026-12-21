@@ -1315,6 +1315,28 @@ namespace SnipSpot
                 return;
             }
 
+            // 换机器以后图常堆在某个文件夹里：问一句要不要把那个文件夹也算进候选
+            var extraFiles = new List<string>();
+            var ask = MessageBox.Show(this,
+                "图已经拷到本机某个文件夹、历史里没有的话，可以再指一个图片文件夹一起匹配。\r\n\r\n是：选文件夹\r\n否：只在历史里找",
+                "导入标签清单", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (ask == DialogResult.Cancel) return;
+            if (ask == DialogResult.Yes)
+            {
+                using (var fb = new FolderBrowserDialog())
+                {
+                    fb.Description = "选图片所在的文件夹（会往下翻 4 层，只认图片文件）";
+                    if (fb.ShowDialog(this) != DialogResult.OK) return;
+                    extraFiles = ScanImages(fb.SelectedPath);
+                }
+                if (extraFiles.Count == 0)
+                {
+                    MessageBox.Show(this, "这个文件夹里没找到图（只认 png / jpg / heic / tiff / gif / bmp / webp）。",
+                                    "导入标签清单", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
             // 解析：先汇总段（标签/张数/颜色），遇到「文件名」表头转映射段
             var colors = new List<KeyValuePair<string, string>>();      // 标签 → 颜色名
             var mapping = new List<string[]>();                        // { 文件名, 标签, 尺寸, 时间 }
@@ -1351,15 +1373,46 @@ namespace SnipSpot
                 }
             }
 
-            // 现有标签集合 + 文件名索引
+            // 现有标签集合
             var existing = new HashSet<string>(Config.Recents
                 .SelectMany(r => (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
                                       .Select(t => t.Trim()).Where(t => t.Length > 0)));
-            var byName = new Dictionary<string, RecentItem>(StringComparer.OrdinalIgnoreCase);
-            foreach (var r in Config.Recents) byName[Path.GetFileName(r.Path)] = r;
+
+            // 候选：历史里的 + 图片文件夹里的。同名以历史为准；文件夹内部重名的分不清，不用
+            var byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var inHistory = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in Config.Recents)
+            {
+                var n = Path.GetFileName(r.Path);
+                byName[n] = r.Path;
+                inHistory.Add(n);
+            }
+            var extraCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in extraFiles)
+            {
+                var n = Path.GetFileName(f);
+                extraCount[n] = extraCount.ContainsKey(n) ? extraCount[n] + 1 : 1;
+            }
+            var dupNames = new List<string>();
+            var externalPaths = new List<string>();
+            foreach (var f in extraFiles)
+            {
+                var n = Path.GetFileName(f);
+                if (inHistory.Contains(n)) continue;
+                if (extraCount[n] > 1)
+                {
+                    if (!dupNames.Contains(n)) dupNames.Add(n);
+                    continue;
+                }
+                byName[n] = f;
+                externalPaths.Add(f);
+            }
+            var candidates = Config.Recents.Select(r => r.Path).ToList();
+            candidates.AddRange(externalPaths);
 
             var colorPlan = new List<KeyValuePair<string, int>>();
-            var assignPlan = new List<KeyValuePair<RecentItem, string>>();
+            var assignPlan = new List<KeyValuePair<string, string>>();          // 路径 → 标签
+            var externalPlan = new List<KeyValuePair<string, string>>();        // 文件夹里对上的
             var missing = new List<string>();
             var fuzzyHits = new List<string>();
             var newTags = new List<string>();
@@ -1376,6 +1429,11 @@ namespace SnipSpot
             {
                 try { return File.GetLastWriteTime(path2); } catch (Exception) { return null; }
             };
+            Func<string, string> haveTags = path2 =>
+            {
+                var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, path2, StringComparison.OrdinalIgnoreCase));
+                return rec == null ? "" : (rec.Tags ?? "");
+            };
             foreach (var m in mapping)
             {
                 var mTags = m[1].Split(',').Where(t => t.Length > 0).ToArray();
@@ -1384,88 +1442,118 @@ namespace SnipSpot
                 string mDate = m.Length > 3 ? m[3] : "";
                 string mHash = m.Length > 4 ? m[4] : "";
                 string mHash2 = m.Length > 5 ? m[5] : "";
-                RecentItem rec;
+                string hit = null;
                 string byWhat = null;
-                if (!byName.TryGetValue(m[0], out rec))
+                if (byName.TryGetValue(m[0], out hit)) { /* 一级：同名 */ }
+                else
                 {
                     // 二级：差分指纹（新，最硬）；三级：均值指纹（老清单）
                     foreach (var spec in new[] { (hash: mHash2, isNew: true), (hash: mHash, isNew: false) })
                     {
                         if (spec.hash.Length < 16) continue;
-                        foreach (var cand in Config.Recents)
+                        foreach (var cand in candidates)
                         {
-                            if (claimed.Contains(cand.Path)) continue;
-                            var got = spec.isNew ? Fingerprint2(cand.Path) : Fingerprint(cand.Path);
+                            if (claimed.Contains(cand)) continue;
+                            var got = spec.isNew ? Fingerprint2(cand) : Fingerprint(cand);
                             if (got.Length != spec.hash.Length) continue;
                             int d = HashDistance(got, spec.hash);
                             if (d > Threshold(spec.hash.Length)) continue;
-                            rec = cand;
+                            hit = cand;
                             byWhat = (spec.isNew ? "差分指纹差 " : "指纹差 ") + d + " 位";
                             break;
                         }
-                        if (rec != null) break;
+                        if (hit != null) break;
                     }
-                    if (rec != null) fuzzyHits.Add(m[0] + " → " + Path.GetFileName(rec.Path) + "（" + byWhat + "）");
+                    if (hit != null) fuzzyHits.Add(m[0] + " → " + Path.GetFileName(hit) + "（" + byWhat + "）");
                 }
-                if (!byName.ContainsKey(m[0]) && (rec == null) && mSize.Length > 0 && mDate.Length > 0)
+                if (hit == null && mSize.Length > 0 && mDate.Length > 0)
                 {
                     // 文件名换了：找尺寸相同、修改时间差 2 分钟内、还没被别人认领的
                     DateTime parsed;
                     if (DateTime.TryParseExact(mDate, "yyyy-MM-dd HH:mm", null,
                                                System.Globalization.DateTimeStyles.None, out parsed))
                     {
-                        foreach (var cand in Config.Recents)
+                        foreach (var cand in candidates)
                         {
-                            if (claimed.Contains(cand.Path)) continue;
-                            var sz2 = ReadSize(cand.Path);
+                            if (claimed.Contains(cand)) continue;
+                            var sz2 = ReadSize(cand);
                             if (!sz2.HasValue || sz2.Value.Width + "x" + sz2.Value.Height != mSize) continue;
-                            var t2 = stampOf(cand.Path);
+                            var t2 = stampOf(cand);
                             if (!t2.HasValue || Math.Abs((t2.Value - parsed).TotalSeconds) > 120) continue;
-                            rec = cand;
-                            fuzzyHits.Add(m[0] + " → " + Path.GetFileName(cand.Path) + "（尺寸+时间）");
+                            hit = cand;
+                            fuzzyHits.Add(m[0] + " → " + Path.GetFileName(cand) + "（尺寸+时间）");
                             break;
                         }
                     }
                 }
-                if (rec == null) { missing.Add(m[0]); continue; }
-                claimed.Add(rec.Path);
+                if (hit == null) { missing.Add(m[0]); continue; }
+                claimed.Add(hit);
                 var want = string.Join(",", mTags.OrderBy(t => t, StringComparer.Ordinal));
-                var have = string.Join(",", (rec.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                var have = string.Join(",", haveTags(hit).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
                                                 .Select(t => t.Trim()).Where(t => t.Length > 0)
                                                 .OrderBy(t => t, StringComparer.Ordinal));
-                if (want != have) assignPlan.Add(new KeyValuePair<RecentItem, string>(rec, want));
+                if (want == have) continue;
+                if (inHistory.Contains(Path.GetFileName(hit)))
+                    assignPlan.Add(new KeyValuePair<string, string>(hit, want));
+                else
+                    externalPlan.Add(new KeyValuePair<string, string>(hit, want));
             }
 
-            if (colorPlan.Count == 0 && assignPlan.Count == 0 && missing.Count == 0)
+            if (colorPlan.Count == 0 && assignPlan.Count == 0 && externalPlan.Count == 0 && missing.Count == 0)
             {
                 MessageBox.Show(this, "配色和标签都已经是清单里的样子了。", "没什么要改的",
                                 MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            var summary = "改配色 " + colorPlan.Count + " 个标签\r\n改标签 " + assignPlan.Count + " 张图";
+            var summary = "改配色 " + colorPlan.Count + " 个标签\r\n改标签 " + assignPlan.Count + " 张历史里的图";
+            if (extraFiles.Count > 0)
+                summary += "\r\n图片文件夹里另有 " + externalPlan.Count + " 张对上（共扫了 " + extraFiles.Count + " 张）";
             if (newTags.Count > 0) summary += "\r\n其中新标签：" + string.Join("、", newTags);
             if (fuzzyHits.Count > 0)
-                summary += "\r\n按尺寸+时间认出来 " + fuzzyHits.Count + " 张：" + fuzzyHits[0];
+                summary += "\r\n认出来 " + fuzzyHits.Count + " 张：" + fuzzyHits[0];
             if (missing.Count > 0)
                 summary += "\r\n找不到 " + missing.Count + " 个文件（跳过）：" + string.Join("、", missing.Take(3))
                            + (missing.Count > 3 ? " 等" : "");
+            if (dupNames.Count > 0)
+                summary += "\r\n文件夹里同名多份、分不清的 " + dupNames.Count + " 个（跳过）：" + string.Join("、", dupNames.Take(2));
             if (MessageBox.Show(this, summary, "导入标签清单？", MessageBoxButtons.OKCancel,
                                 MessageBoxIcon.Question) != DialogResult.OK) return;
 
             foreach (var c in colorPlan) TagColors.SetIndex(c.Key, c.Value);
             int changed = 0;
-            foreach (var a in assignPlan) { a.Key.Tags = a.Value; changed++; }
+            foreach (var a in assignPlan)
+            {
+                var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, a.Key, StringComparison.OrdinalIgnoreCase));
+                if (rec != null) { rec.Tags = a.Value; changed++; }
+            }
+            // 文件夹里对上的：标签存在历史条目上，所以补一条（Path 指真实文件，面板里能直接看/复制）
+            foreach (var e in externalPlan)
+            {
+                var rec = Config.Recents.FirstOrDefault(r => string.Equals(r.Path, e.Key, StringComparison.OrdinalIgnoreCase));
+                if (rec == null)
+                {
+                    rec = new RecentItem { Path = e.Key, X = 0, Y = 0, Zoom = 1f, Edited = false };
+                    Config.Recents.Add(rec);
+                }
+                rec.Tags = e.Value;
+                changed++;
+            }
             Config.Save();
-            CrashLog.Note("面板导入标签清单 · 配色 " + colorPlan.Count + " · 改标签 " + changed + " 张 · 找不到 " + missing.Count);
+            CrashLog.Note("面板导入标签清单 · 配色 " + colorPlan.Count + " · 改标签 " + changed + " 张（文件夹 "
+                          + externalPlan.Count + "）· 找不到 " + missing.Count);
             Reload();
             onChanged?.Invoke();
-            MessageBox.Show(this, "配色 " + colorPlan.Count + " 个、标签 " + changed + " 张图", "导入了",
-                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "配色 " + colorPlan.Count + " 个、标签 " + changed + " 张图"
+                            + (externalPlan.Count > 0 ? "（其中 " + externalPlan.Count + " 张来自图片文件夹，已补进历史列表）" : ""),
+                            "导入了", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
             // 有对不上的，问一句要不要留个清单回头自己找
-            if (missing.Count > 0 && MessageBox.Show(this, "还有 " + missing.Count + " 个文件没对上，存成清单吗？",
-                                                     "没对上的文件", MessageBoxButtons.YesNo,
-                                                     MessageBoxIcon.Question) == DialogResult.Yes)
+            if ((missing.Count > 0 || dupNames.Count > 0) &&
+                MessageBox.Show(this, "还有 " + missing.Count + " 个文件没对上"
+                                      + (dupNames.Count > 0 ? "、" + dupNames.Count + " 个同名多份" : "")
+                                      + "，存成清单吗？",
+                                "没对上的文件", MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Question) == DialogResult.Yes)
             {
                 using (var save = new SaveFileDialog())
                 {
@@ -1476,11 +1564,46 @@ namespace SnipSpot
                     {
                         var mb = new List<string> { "文件名\t原因" };
                         foreach (var g in missing) mb.Add(g + "\t本机没有同名文件，尺寸和修改时间也没对上");
+                        foreach (var g in dupNames) mb.Add(g + "\t图片文件夹里同名多份，分不清是哪张");
                         try { File.WriteAllText(save.FileName, string.Join("\r\n", mb) + "\r\n", new System.Text.UTF8Encoding(false)); }
                         catch (Exception ex) { MessageBox.Show(this, "写不出来：" + ex.Message, "存下没对上的文件"); }
                     }
                 }
             }
+        }
+
+        /// <summary>扫文件夹里的图（最多往下 4 层），导入标签清单时当额外候选</summary>
+        List<string> ScanImages(string dir)
+        {
+            var exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { ".png", ".jpg", ".jpeg", ".heic", ".tif", ".tiff", ".gif", ".bmp", ".webp" };
+            var outList = new List<string>();
+            var stack = new Stack<KeyValuePair<string, int>>();
+            stack.Push(new KeyValuePair<string, int>(dir, 0));
+            while (stack.Count > 0)
+            {
+                var cur = stack.Pop();
+                string[] files, dirs;
+                try { files = Directory.GetFiles(cur.Key); } catch (Exception) { continue; }
+                try { dirs = Directory.GetDirectories(cur.Key); } catch (Exception) { dirs = new string[0]; }
+                foreach (var f in files)
+                {
+                    var name = Path.GetFileName(f);
+                    if (name.StartsWith(".")) continue;
+                    if (exts.Contains(Path.GetExtension(f))) outList.Add(f);
+                }
+                if (cur.Value < 4)
+                {
+                    foreach (var d in dirs)
+                    {
+                        var dn = Path.GetFileName(d);
+                        if (dn.StartsWith(".")) continue;
+                        stack.Push(new KeyValuePair<string, int>(d, cur.Value + 1));
+                    }
+                }
+            }
+            outList.Sort(StringComparer.OrdinalIgnoreCase);
+            return outList;
         }
 
         /// <summary>把标签体系导成 txt：汇总表，可选再带一份「文件名 → 标签」映射（与 mac 同一套列）</summary>
