@@ -1198,6 +1198,113 @@ namespace SnipSpot
         }
 
         /// <summary>把选中的几张拷进一个文件夹（默认记住上次保存位置）</summary>
+        /// <summary>导入标签清单：先算一遍给个数，确认了才真写（颜色名 → 色号；文件名 → 标签）</summary>
+        void ImportTagList()
+        {
+            string path;
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "导入标签清单";
+                dlg.Filter = "文本文件|*.txt|所有文件|*.*";
+                var fallback = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                dlg.InitialDirectory = SaveDir.LastValid ?? fallback;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                path = dlg.FileName;
+            }
+
+            string text;
+            try { text = File.ReadAllText(path, System.Text.Encoding.UTF8); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "读不出来：" + ex.Message, "导入标签清单",
+                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // 解析：先汇总段（标签/张数/颜色），遇到「文件名」表头转映射段
+            var colors = new List<KeyValuePair<string, string>>();      // 标签 → 颜色名
+            var mapping = new List<KeyValuePair<string, string[]>>();   // 文件名 → 标签
+            bool inMapping = false;
+            foreach (var raw in text.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None))
+            {
+                var line = raw.TrimEnd();
+                if (line.Trim().Length == 0) continue;
+                var cols = line.Split('\t');
+                if (cols.Length >= 2 && cols[0] == "文件名") { inMapping = true; continue; }
+                if (cols.Length >= 2 && cols[0] == "标签") continue;
+                if (inMapping)
+                {
+                    if (cols.Length < 2) continue;
+                    var name = cols[0].Trim();
+                    var tags = cols[1].Split(',').Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToArray();
+                    if (name.Length == 0 || tags.Length == 0) continue;
+                    mapping.Add(new KeyValuePair<string, string[]>(name, tags));
+                }
+                else
+                {
+                    if (cols.Length < 2) continue;
+                    var tag = cols[0].Trim();
+                    if (tag.Length == 0) continue;
+                    colors.Add(new KeyValuePair<string, string>(tag, cols.Length >= 3 ? cols[2].Trim() : ""));
+                }
+            }
+
+            // 现有标签集合 + 文件名索引
+            var existing = new HashSet<string>(Config.Recents
+                .SelectMany(r => (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                      .Select(t => t.Trim()).Where(t => t.Length > 0)));
+            var byName = new Dictionary<string, RecentItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in Config.Recents) byName[Path.GetFileName(r.Path)] = r;
+
+            var colorPlan = new List<KeyValuePair<string, int>>();
+            var assignPlan = new List<KeyValuePair<RecentItem, string>>();
+            var missing = new List<string>();
+            var newTags = new List<string>();
+            foreach (var c in colors)
+            {
+                if (!existing.Contains(c.Key) && !newTags.Contains(c.Key)) newTags.Add(c.Key);
+                int idx = Array.IndexOf(TagColors.Names, c.Value);
+                if (idx < 0) idx = Array.IndexOf(TagColors.Keys, c.Value);
+                if (idx >= 0 && TagColors.IndexFor(c.Key) != idx)
+                    colorPlan.Add(new KeyValuePair<string, int>(c.Key, idx));
+            }
+            foreach (var m in mapping)
+            {
+                foreach (var t in m.Value) if (!existing.Contains(t) && !newTags.Contains(t)) newTags.Add(t);
+                RecentItem rec;
+                if (!byName.TryGetValue(m.Key, out rec)) { missing.Add(m.Key); continue; }
+                var want = string.Join(",", m.Value.OrderBy(t => t, StringComparer.Ordinal));
+                var have = string.Join(",", (rec.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                                .Select(t => t.Trim()).Where(t => t.Length > 0)
+                                                .OrderBy(t => t, StringComparer.Ordinal));
+                if (want != have) assignPlan.Add(new KeyValuePair<RecentItem, string>(rec, want));
+            }
+
+            if (colorPlan.Count == 0 && assignPlan.Count == 0 && missing.Count == 0)
+            {
+                MessageBox.Show(this, "配色和标签都已经是清单里的样子了。", "没什么要改的",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var summary = "改配色 " + colorPlan.Count + " 个标签\r\n改标签 " + assignPlan.Count + " 张图";
+            if (newTags.Count > 0) summary += "\r\n其中新标签：" + string.Join("、", newTags);
+            if (missing.Count > 0)
+                summary += "\r\n找不到 " + missing.Count + " 个文件（跳过）：" + string.Join("、", missing.Take(3))
+                           + (missing.Count > 3 ? " 等" : "");
+            if (MessageBox.Show(this, summary, "导入标签清单？", MessageBoxButtons.OKCancel,
+                                MessageBoxIcon.Question) != DialogResult.OK) return;
+
+            foreach (var c in colorPlan) TagColors.SetIndex(c.Key, c.Value);
+            int changed = 0;
+            foreach (var a in assignPlan) { a.Key.Tags = a.Value; changed++; }
+            Config.Save();
+            CrashLog.Note("面板导入标签清单 · 配色 " + colorPlan.Count + " · 改标签 " + changed + " 张 · 找不到 " + missing.Count);
+            Reload();
+            onChanged?.Invoke();
+            MessageBox.Show(this, "配色 " + colorPlan.Count + " 个、标签 " + changed + " 张图", "导入了",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
         /// <summary>把标签体系导成 txt：汇总表，可选再带一份「文件名 → 标签」映射（与 mac 同一套列）</summary>
         void ExportTagList(bool withMapping)
         {
@@ -1800,6 +1907,7 @@ namespace SnipSpot
             tagRoot.DropDownItems.Add(new ToolStripSeparator());
             tagRoot.DropDownItems.Add("导出标签清单…", null, (s3, e3) => ExportTagList(false));
             tagRoot.DropDownItems.Add("导出标签清单（含每张图的映射）…", null, (s3, e3) => ExportTagList(true));
+            tagRoot.DropDownItems.Add("导入标签清单…", null, (s3, e3) => ImportTagList());
             menu.Items.Add(tagRoot);
             menu.Items.Add(new ToolStripSeparator());
             // 选中的整批活儿放最上面
