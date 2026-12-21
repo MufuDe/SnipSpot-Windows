@@ -1161,6 +1161,53 @@ namespace SnipSpot
         // 按尺寸搜的时候要读图头，一张几十毫秒，缓存一下（路径 + 修改时间当键）
         static readonly Dictionary<string, Size?> sizeCache = new Dictionary<string, Size?>();
 
+        /// <summary>内容指纹：缩到 8×8 灰度按均值二值化，64 位存成 16 个十六进制字符</summary>
+        static string Fingerprint(string path)
+        {
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var src = Image.FromStream(fs, false, false))
+                using (var small = new Bitmap(8, 8, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    using (var g = Graphics.FromImage(small))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                        g.DrawImage(src, new Rectangle(0, 0, 8, 8));
+                    }
+                    var vals = new double[64];
+                    double sum = 0;
+                    for (int y = 0; y < 8; y++)
+                        for (int x = 0; x < 8; x++)
+                        {
+                            var c = small.GetPixel(x, y);
+                            // 与 mac 的 deviceWhite 对齐：0.299R + 0.587G + 0.114B
+                            double v = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+                            vals[y * 8 + x] = v;
+                            sum += v;
+                        }
+                    double avg = sum / 64.0;
+                    ulong bits = 0;
+                    for (int i = 0; i < 64; i++) if (vals[i] >= avg) bits |= (1UL << i);
+                    return bits.ToString("x16");
+                }
+            }
+            catch (Exception) { return ""; }
+        }
+
+        /// <summary>两个指纹差多少位（0 = 一样，64 = 完全不像）</summary>
+        static int HashDistance(string a, string b)
+        {
+            ulong x, y;
+            if (!ulong.TryParse(a, System.Globalization.NumberStyles.HexNumber, null, out x)) return 64;
+            if (!ulong.TryParse(b, System.Globalization.NumberStyles.HexNumber, null, out y)) return 64;
+            ulong z = x ^ y;
+            int n = 0;
+            while (z != 0) { z &= (z - 1); n++; }
+            return n;
+        }
+
         static Size? ReadSize(string path)
         {
             string key;
@@ -1243,7 +1290,8 @@ namespace SnipSpot
                         name,
                         string.Join(",", tags),
                         cols.Length >= 3 ? cols[2].Trim() : "",
-                        cols.Length >= 4 ? cols[3].Trim() : ""
+                        cols.Length >= 4 ? cols[3].Trim() : "",
+                        cols.Length >= 5 ? cols[4].Trim() : ""
                     });
                 }
                 else
@@ -1286,9 +1334,22 @@ namespace SnipSpot
                 foreach (var t in mTags) if (!existing.Contains(t) && !newTags.Contains(t)) newTags.Add(t);
                 string mSize = m.Length > 2 ? m[2] : "";
                 string mDate = m.Length > 3 ? m[3] : "";
+                string mHash = m.Length > 4 ? m[4] : "";
                 RecentItem rec;
-                bool fuzzy = false;
-                if (!byName.TryGetValue(m[0], out rec) && mSize.Length > 0 && mDate.Length > 0)
+                if (!byName.TryGetValue(m[0], out rec) && mHash.Length == 16)
+                {
+                    // 二级：内容指纹（跟文件名、时间都无关）
+                    foreach (var cand in Config.Recents)
+                    {
+                        if (claimed.Contains(cand.Path)) continue;
+                        int d = HashDistance(Fingerprint(cand.Path), mHash);
+                        if (d > 8) continue;
+                        rec = cand;
+                        fuzzyHits.Add(m[0] + " → " + Path.GetFileName(cand.Path) + "（指纹差 " + d + " 位）");
+                        break;
+                    }
+                }
+                if (!byName.ContainsKey(m[0]) && (rec == null) && mSize.Length > 0 && mDate.Length > 0)
                 {
                     // 文件名换了：找尺寸相同、修改时间差 2 分钟内、还没被别人认领的
                     DateTime parsed;
@@ -1302,8 +1363,8 @@ namespace SnipSpot
                             if (!sz2.HasValue || sz2.Value.Width + "x" + sz2.Value.Height != mSize) continue;
                             var t2 = stampOf(cand.Path);
                             if (!t2.HasValue || Math.Abs((t2.Value - parsed).TotalSeconds) > 120) continue;
-                            rec = cand; fuzzy = true;
-                            fuzzyHits.Add(m[0] + " → " + Path.GetFileName(cand.Path));
+                            rec = cand;
+                            fuzzyHits.Add(m[0] + " → " + Path.GetFileName(cand.Path) + "（尺寸+时间）");
                             break;
                         }
                     }
@@ -1392,6 +1453,7 @@ namespace SnipSpot
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
                 var lines = new List<string> { "标签\t张数\t颜色" };
+                Func<string, string> fp = Fingerprint;
                 Func<string, string> stamp = path2 =>
                 {
                     try { return File.GetLastWriteTime(path2).ToString("yyyy-MM-dd HH:mm"); }
@@ -1403,7 +1465,7 @@ namespace SnipSpot
                 if (withMapping)
                 {
                     lines.Add("");
-                    lines.Add("文件名\t标签\t尺寸\t修改时间");
+                    lines.Add("文件名\t标签\t尺寸\t修改时间\t指纹");
                     foreach (var r in Config.Recents)
                     {
                         var tags = TagsOf(r.Path).OrderBy(t => t, StringComparer.Ordinal).ToArray();
@@ -1411,7 +1473,8 @@ namespace SnipSpot
                         var sz = ReadSize(r.Path);
                         lines.Add(Path.GetFileName(r.Path) + "\t" + string.Join(",", tags)
                                   + "\t" + (sz.HasValue ? sz.Value.Width + "x" + sz.Value.Height : "")
-                                  + "\t" + stamp(r.Path));
+                                  + "\t" + stamp(r.Path)
+                                  + "\t" + fp(r.Path));
                         rows++;
                     }
                 }
