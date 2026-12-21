@@ -1198,6 +1198,68 @@ namespace SnipSpot
         }
 
         /// <summary>把选中的几张拷进一个文件夹（默认记住上次保存位置）</summary>
+        /// <summary>把标签体系导成 txt：汇总表，可选再带一份「文件名 → 标签」映射（与 mac 同一套列）</summary>
+        void ExportTagList(bool withMapping)
+        {
+            var counts = Config.Recents
+                .SelectMany(r => (r.Tags ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                      .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct())
+                .GroupBy(t => t)
+                .Select(g => new { Tag = g.Key, Count = g.Count() })
+                .OrderByDescending(x => x.Count).ThenBy(x => x.Tag)
+                .ToList();
+            if (counts.Count == 0)
+            {
+                MessageBox.Show(this, "还没有标签。右键一条截屏 → 标签 → 打标签… 先建几个。", "导出标签清单",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var dlg = new SaveFileDialog())
+            {
+                dlg.Title = withMapping ? "导出标签清单（含映射）" : "导出标签清单";
+                dlg.Filter = "文本文件|*.txt";
+                dlg.FileName = withMapping ? "标签清单-含映射.txt" : "标签清单.txt";
+                dlg.AddExtension = true;
+                var fallback = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                dlg.InitialDirectory = SaveDir.LastValid ?? fallback;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                var lines = new List<string> { "标签\t张数\t颜色" };
+                foreach (var c in counts)
+                    lines.Add(c.Tag + "\t" + c.Count + "\t" + TagColors.Names[TagColors.IndexFor(c.Tag)]);
+                int rows = 0;
+                if (withMapping)
+                {
+                    lines.Add("");
+                    lines.Add("文件名\t标签");
+                    foreach (var r in Config.Recents)
+                    {
+                        var tags = TagsOf(r.Path).OrderBy(t => t, StringComparer.Ordinal).ToArray();
+                        if (tags.Length == 0) continue;
+                        lines.Add(Path.GetFileName(r.Path) + "\t" + string.Join(",", tags));
+                        rows++;
+                    }
+                }
+                var text = string.Join("\r\n", lines) + "\r\n";
+                try
+                {
+                    File.WriteAllText(dlg.FileName, text, new System.Text.UTF8Encoding(false));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "写不出来：" + ex.Message, "导出标签清单",
+                                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                SaveDir.Note(dlg.FileName);
+                MessageBox.Show(this, withMapping
+                        ? counts.Count + " 个标签、" + rows + " 张图的映射 → " + Path.GetFileName(dlg.FileName)
+                        : counts.Count + " 个标签 → " + Path.GetFileName(dlg.FileName),
+                    "导出好了", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
         void ExportSelected()
         {
             var files = SelectedPaths();
@@ -1735,6 +1797,9 @@ namespace SnipSpot
                 tagRoot.DropDownItems.Add(new ToolStripSeparator());
             }
             tagRoot.DropDownItems.Add("管理标签…", null, (s3, e3) => ManageTags());
+            tagRoot.DropDownItems.Add(new ToolStripSeparator());
+            tagRoot.DropDownItems.Add("导出标签清单…", null, (s3, e3) => ExportTagList(false));
+            tagRoot.DropDownItems.Add("导出标签清单（含每张图的映射）…", null, (s3, e3) => ExportTagList(true));
             menu.Items.Add(tagRoot);
             menu.Items.Add(new ToolStripSeparator());
             // 选中的整批活儿放最上面
