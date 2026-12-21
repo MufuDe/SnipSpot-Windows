@@ -1196,16 +1196,63 @@ namespace SnipSpot
             catch (Exception) { return ""; }
         }
 
-        /// <summary>两个指纹差多少位（0 = 一样，64 = 完全不像）</summary>
+        /// <summary>差分指纹：缩到 17×16 灰度，逐行比较相邻像素明暗，得 256 位（64 个十六进制字符）</summary>
+        static string Fingerprint2(string path)
+        {
+            try
+            {
+                const int W = 17, H = 16;
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var src = Image.FromStream(fs, false, false))
+                using (var small = new Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    using (var g = Graphics.FromImage(small))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                        g.DrawImage(src, new Rectangle(0, 0, W, H));
+                    }
+                    var grid = new double[W * H];
+                    for (int y = 0; y < H; y++)
+                        for (int x = 0; x < W; x++)
+                        {
+                            var c = small.GetPixel(x, y);
+                            grid[y * W + x] = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+                        }
+                    var words = new ulong[4];
+                    int i = 0;
+                    for (int y = 0; y < H; y++)
+                        for (int x = 0; x < W - 1; x++)
+                        {
+                            if (grid[y * W + x] > grid[y * W + x + 1]) words[i / 64] |= (1UL << (i % 64));
+                            i++;
+                        }
+                    return string.Concat(words.Select(w => w.ToString("x16")));
+                }
+            }
+            catch (Exception) { return ""; }
+        }
+
+        /// <summary>判同阈值：64 位指纹 8 位以内、256 位指纹 24 位以内算同一张</summary>
+        static int Threshold(int hexLen) { return hexLen > 16 ? 24 : 8; }
+
+        /// <summary>两个指纹差多少位（0 = 一样；64 位满值 64、256 位满值 256）</summary>
         static int HashDistance(string a, string b)
         {
-            ulong x, y;
-            if (!ulong.TryParse(a, System.Globalization.NumberStyles.HexNumber, null, out x)) return 64;
-            if (!ulong.TryParse(b, System.Globalization.NumberStyles.HexNumber, null, out y)) return 64;
-            ulong z = x ^ y;
-            int n = 0;
-            while (z != 0) { z &= (z - 1); n++; }
-            return n;
+            if (a.Length == 0 || a.Length != b.Length || a.Length % 16 != 0)
+                return Math.Max(a.Length, b.Length) * 4;
+            int total = 0;
+            for (int i = 0; i < a.Length; i += 16)
+            {
+                ulong x, y;
+                if (!ulong.TryParse(a.Substring(i, 16), System.Globalization.NumberStyles.HexNumber, null, out x))
+                    return a.Length * 4;
+                if (!ulong.TryParse(b.Substring(i, 16), System.Globalization.NumberStyles.HexNumber, null, out y))
+                    return a.Length * 4;
+                ulong z = x ^ y;
+                while (z != 0) { z &= (z - 1); total++; }
+            }
+            return total;
         }
 
         static Size? ReadSize(string path)
@@ -1291,7 +1338,8 @@ namespace SnipSpot
                         string.Join(",", tags),
                         cols.Length >= 3 ? cols[2].Trim() : "",
                         cols.Length >= 4 ? cols[3].Trim() : "",
-                        cols.Length >= 5 ? cols[4].Trim() : ""
+                        cols.Length >= 5 ? cols[4].Trim() : "",
+                        cols.Length >= 6 ? cols[5].Trim() : ""
                     });
                 }
                 else
@@ -1335,19 +1383,29 @@ namespace SnipSpot
                 string mSize = m.Length > 2 ? m[2] : "";
                 string mDate = m.Length > 3 ? m[3] : "";
                 string mHash = m.Length > 4 ? m[4] : "";
+                string mHash2 = m.Length > 5 ? m[5] : "";
                 RecentItem rec;
-                if (!byName.TryGetValue(m[0], out rec) && mHash.Length == 16)
+                string byWhat = null;
+                if (!byName.TryGetValue(m[0], out rec))
                 {
-                    // 二级：内容指纹（跟文件名、时间都无关）
-                    foreach (var cand in Config.Recents)
+                    // 二级：差分指纹（新，最硬）；三级：均值指纹（老清单）
+                    foreach (var spec in new[] { (hash: mHash2, isNew: true), (hash: mHash, isNew: false) })
                     {
-                        if (claimed.Contains(cand.Path)) continue;
-                        int d = HashDistance(Fingerprint(cand.Path), mHash);
-                        if (d > 8) continue;
-                        rec = cand;
-                        fuzzyHits.Add(m[0] + " → " + Path.GetFileName(cand.Path) + "（指纹差 " + d + " 位）");
-                        break;
+                        if (spec.hash.Length < 16) continue;
+                        foreach (var cand in Config.Recents)
+                        {
+                            if (claimed.Contains(cand.Path)) continue;
+                            var got = spec.isNew ? Fingerprint2(cand.Path) : Fingerprint(cand.Path);
+                            if (got.Length != spec.hash.Length) continue;
+                            int d = HashDistance(got, spec.hash);
+                            if (d > Threshold(spec.hash.Length)) continue;
+                            rec = cand;
+                            byWhat = (spec.isNew ? "差分指纹差 " : "指纹差 ") + d + " 位";
+                            break;
+                        }
+                        if (rec != null) break;
                     }
+                    if (rec != null) fuzzyHits.Add(m[0] + " → " + Path.GetFileName(rec.Path) + "（" + byWhat + "）");
                 }
                 if (!byName.ContainsKey(m[0]) && (rec == null) && mSize.Length > 0 && mDate.Length > 0)
                 {
@@ -1465,7 +1523,7 @@ namespace SnipSpot
                 if (withMapping)
                 {
                     lines.Add("");
-                    lines.Add("文件名\t标签\t尺寸\t修改时间\t指纹");
+                    lines.Add("文件名\t标签\t尺寸\t修改时间\t指纹\t指纹2");
                     foreach (var r in Config.Recents)
                     {
                         var tags = TagsOf(r.Path).OrderBy(t => t, StringComparer.Ordinal).ToArray();
@@ -1474,7 +1532,8 @@ namespace SnipSpot
                         lines.Add(Path.GetFileName(r.Path) + "\t" + string.Join(",", tags)
                                   + "\t" + (sz.HasValue ? sz.Value.Width + "x" + sz.Value.Height : "")
                                   + "\t" + stamp(r.Path)
-                                  + "\t" + fp(r.Path));
+                                  + "\t" + fp(r.Path)
+                                  + "\t" + Fingerprint2(r.Path));
                         rows++;
                     }
                 }
