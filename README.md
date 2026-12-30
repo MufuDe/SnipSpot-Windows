@@ -1025,4 +1025,4 @@ assets/snipspot.ico   图标
 
 ## 致谢
 
-交互设计沿用 macOS 版，最初的手感来源见 [macOS 版 README 的致谢](https://github.com/MufuDe/SnipSpot#致谢)。本仓库代码全部自己写，MIT。
+交互设计沿用 macOS 版，最初的手感来源见 [macOS 版 README 的致谢](https://github.com/MufuDe/SnipSpot#致谢)。本仓库代码全部自己写，采用 MIT 许可，见 [LICENSE](LICENSE)。
